@@ -1,0 +1,77 @@
+[build-system]
+requires = ["setuptools>=77.0.3"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "xscript"
+version = "0.1.0"
+
+authors = [
+    { name = "Kerim Takouti", email = "kerim.takouti@physik.tu-darmstadt.de" },
+]
+
+maintainers = [
+    { name = "Kerim Takouti" },
+]
+
+
+description = "Unified Python tools for atomic physics, quantum optics, and laboratory calculations"
+readme = "README.md"
+requires-python = ">=3.11"
+
+keywords = [
+    "atomic physics",
+    "quantum optics",
+    "optical tweezers",
+    "rubidium",
+    "rydberg atoms",
+    "laboratory calculations",
+]
+
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Topic :: Scientific/Engineering :: Physics",
+]
+
+dependencies = [
+    "numpy",
+    "scipy",
+    "matplotlib",
+    "ARC-Alkali-Rydberg-Calculator",
+]
+
+license = "PolyForm-Noncommercial-1.0.0"
+license-files = ["LICENSE"]
+
+[project.optional-dependencies]
+dev = [
+    "build",
+    "pytest",
+    "ruff",
+    "twine",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["xscript*"]
+namespaces = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-config --strict-markers"
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[project.urls]
+Repository = "https://github.com/TU-Darmstadt-APQ/Xscript"
+Organization = "https://github.com/TU-Darmstadt-APQ"
+Issues = "https://github.com/TU-Darmstadt-APQ/Xscript/issues"
