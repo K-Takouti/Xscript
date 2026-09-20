@@ -1,18 +1,20 @@
-
 from __future__ import annotations
 
-from enum import StrEnum
-
+from enum import Enum
 from typing import TYPE_CHECKING, Callable
 
 if TYPE_CHECKING:
     from xscript.atoms.models import Atom
     from xscript.backends.base import AtomAlkaliBackend
 
+
 # -------------------------------------------------- Backend Stuff
-class BackendName(StrEnum):
-    ARC         = "arc"
-    ANOTHER     = "another_backend"
+class BackendName(str, Enum):
+    ARC = "arc"
+    ANOTHER = "another_backend"
+
+    __str__ = str.__str__
+    __format__ = str.__format__
 
 
 BackendFactory = Callable[[], "AtomAlkaliBackend"]

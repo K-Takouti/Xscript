@@ -2,9 +2,10 @@
 requires = ["setuptools>=77.0.3"]
 build-backend = "setuptools.build_meta"
 
+
 [project]
 name = "xscript"
-version = "0.1.0"
+version = "0.1.1"
 
 authors = [
     { name = "Kerim Takouti", email = "kerim.takouti@physik.tu-darmstadt.de" },
@@ -14,10 +15,13 @@ maintainers = [
     { name = "Kerim Takouti" },
 ]
 
-
 description = "Unified Python tools for atomic physics, quantum optics, and laboratory calculations"
 readme = "README.md"
-requires-python = ">=3.11"
+
+requires-python = ">=3.9"
+
+license = "PolyForm-Noncommercial-1.0.0"
+license-files = ["LICENSE"]
 
 keywords = [
     "atomic physics",
@@ -33,6 +37,8 @@ classifiers = [
     "Intended Audience :: Science/Research",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Topic :: Scientific/Engineering :: Physics",
 ]
@@ -40,14 +46,15 @@ classifiers = [
 dependencies = [
     "numpy",
     "scipy",
-    "matplotlib",
-    "ARC-Alkali-Rydberg-Calculator",
+    "matplotlib>=3.6",
 ]
 
-license = "PolyForm-Noncommercial-1.0.0"
-license-files = ["LICENSE"]
 
 [project.optional-dependencies]
+arc = [
+    "ARC-Alkali-Rydberg-Calculator>=3.10,<3.11",
+]
+
 dev = [
     "build",
     "pytest",
@@ -55,23 +62,32 @@ dev = [
     "twine",
 ]
 
-[tool.setuptools.packages.find]
-where = ["src"]
-include = ["xscript*"]
-namespaces = false
-
-[tool.pytest.ini_options]
-testpaths = ["tests"]
-addopts = "-ra --strict-config --strict-markers"
-
-[tool.ruff]
-line-length = 100
-target-version = "py311"
-
-[tool.ruff.lint]
-select = ["E", "F", "I", "UP", "B"]
 
 [project.urls]
 Repository = "https://github.com/TU-Darmstadt-APQ/Xscript"
 Organization = "https://github.com/TU-Darmstadt-APQ"
 Issues = "https://github.com/TU-Darmstadt-APQ/Xscript/issues"
+
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["xscript*"]
+namespaces = false
+
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-config --strict-markers"
+
+
+[tool.ruff]
+line-length = 100
+target-version = "py39"
+
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+
+[tool.ruff.lint.pyupgrade]
+keep-runtime-typing = true

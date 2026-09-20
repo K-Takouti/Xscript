@@ -1,7 +1,9 @@
+from typing import Optional
+
 import numpy as np
 
 
-def random_peak_data(
+def random_peaks_gauss(
     n_peaks: int,
     peak_spacing: float,
     peak_width: float,
@@ -42,16 +44,12 @@ def random_peak_data(
     return x, y
 
 
-
-
-
-
 def random_normal_3d(
     sigma,
     n_samples: int = 5,
     *,
     mean=0.0,
-    rng: np.random.Generator | None = None,
+    rng: Optional[np.random.Generator] = None,
 ):
     """
     Draw 3D normally distributed samples.
@@ -84,7 +82,7 @@ def random_normal_3d(
     if np.any(sigma_xyz <= 0.0):
         raise ValueError("All sigma values must be positive")
 
-    if n_samples <= 0:  
+    if n_samples <= 0:
         raise ValueError("n_samples must be positive")
 
     return rng.normal(
@@ -97,38 +95,29 @@ def random_normal_3d(
 # -------------------------------------------------
 
 __all__ = [
-        "random_peak_data",
-        "random_normal_3d",
-
-    ]
-
-
+    "random_peaks_gauss",
+    "random_normal_3d",
+]
 
 
 # -------------------------------------------------
+# ---- Example Usage
 
 
-# ---- Example Usage 
-
-
-if __name__ == '__main__':
-
-
+if __name__ == "__main__":
     import matplotlib.pyplot as plt
 
-
-    # --- Funnctions 
-    x, y = random_peak_data(
+    # --- Functions
+    x, y = random_peaks_gauss(
         n_peaks=3,
         peak_spacing=50,
         peak_width=1.0,
         noise_std=0.05,
     )
 
-
     # Plot
     plt.figure(figsize=(10, 5))
-    plt.plot(x,y,)
+    plt.plot(x, y)
     plt.xlabel("Frequency (MHz)")
     plt.ylabel("Signal")
     plt.title("Three peaks separated by 50 MHz")

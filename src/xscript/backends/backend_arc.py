@@ -253,9 +253,29 @@ def _create_rb85_arc_backend() -> BackendArc:
     from arc import Rubidium85 as ArcRubidium85
     return BackendArc(ArcRubidium85())
 
+def _create_rb85_arc_backend() -> BackendArc:
+    try:
+        from arc import Rubidium85 as ArcRubidium85
+    except ImportError as exc:
+        raise ImportError(
+            'ARC backend is not installed. '
+            'Install it with: pip install "xscript[arc]" '
+            '(requires Python 3.10+).'
+        ) from exc
+
+    return BackendArc(ArcRubidium85())
+
 
 def _create_rb87_arc_backend() -> BackendArc:
-    from arc import Rubidium87 as ArcRubidium87
+    try:
+        from arc import Rubidium87 as ArcRubidium87
+    except ImportError as exc:
+        raise ImportError(
+            'ARC backend is not installed. '
+            'Install it with: pip install "xscript[arc]" '
+            '(requires Python 3.10+).'
+        ) from exc
+
     return BackendArc(ArcRubidium87())
 
 

@@ -3,21 +3,23 @@ from __future__ import annotations
 from enum import Enum
 from fractions import Fraction
 from dataclasses import dataclass, field
-
 from typing import TYPE_CHECKING, ClassVar, cast
 
-# --- Xscript
+from xscript.constants import PI, EA0, C
+
+from xscript.backends.registry import BackendName, create_backend
+
 if TYPE_CHECKING:
     from xscript.backends.base import AtomBackend, AtomAlkaliBackend
 
-from xscript.constants import PI, EA0, C
-from xscript.backends.registry import BackendName, create_backend
-
-
-# -------------------------------------------------- Helpers 
+# -------------------------------------------------- Helpers
 def _half_integer_label(x: float | int) -> str:
     frac = Fraction(x).limit_denominator()
-    return f"{frac.numerator}/{frac.denominator}" if frac.denominator != 1 else str(frac.numerator)
+    return (
+        f"{frac.numerator}/{frac.denominator}"
+        if frac.denominator != 1
+        else str(frac.numerator)
+    )
 
 
 def _quantum_label(name: str, value: float | int | None) -> str | None:
@@ -27,26 +29,25 @@ def _quantum_label(name: str, value: float | int | None) -> str | None:
 
 
 # ------------------------------------------------- Atomic Level
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class AtomicLevel:
-    """Quantum Level address. 
+    """Quantum Level address.
 
     Supported initialisation:
-        AtomicLevel(n, l, j)                                 -> fine-structure manifold
-        AtomicLevel(n, l, j, mj=...)                         -> fine-structure magnetic sublevel
-        AtomicLevel(n, l, j, f=..., I=...)                   -> hyperfine manifold
-        AtomicLevel(n, l, j, f=..., mf=..., I=...)           -> hyperfine magnetic sublevel
+        AtomicLevel(n, l, j)                       -> fine-structure manifold
+        AtomicLevel(n, l, j, mj=...)               -> fine-structure magnetic sublevel
+        AtomicLevel(n, l, j, f=..., I=...)         -> hyperfine manifold
+        AtomicLevel(n, l, j, f=..., mf=..., I=...) -> hyperfine magnetic sublevel
     """
 
     # --- Quantum Numbers
-    n  : int
-    l  : int
-    j  : float | int
-    mj : float | int | None = None
-    f  : float | int | None = None
-    mf : float | int | None = None
-    I  : float | int | None = None
-
+    n: int
+    l: int
+    j: float | int
+    mj: float | int | None = None
+    f: float | int | None = None
+    mf: float | int | None = None
+    I: float | int | None = None
 
     def __post_init__(self):
         self._check_qn_n()
@@ -56,49 +57,47 @@ class AtomicLevel:
         self._check_qn_f()
         self._check_qn_mf()
 
-        
-    # --- Checkers 
+    # --- Checkers
     def _check_qn_n(self):
-        '''Check Quantum number n'''
+        """Check quantum number n."""
         if self.n <= 0:
             raise ValueError("n must be positive")
 
     def _check_qn_l(self):
-        '''Check Quantum number l'''
+        """Check quantum number l."""
         if self.l < 0 or self.l >= self.n:
             raise ValueError("l must satisfy 0 <= l < n")
-    
+
     def _check_qn_j(self):
-        '''Check Quantum number j'''
+        """Check quantum number j."""
         if self.j < 0:
             raise ValueError("j must be non-negative")
         if self.j not in self.allowed_j_values:
             raise ValueError("j must be l ± 1/2")
-   
+
     def _check_qn_mj(self):
-        '''Check Quantum number mj'''
+        """Check quantum number mj."""
         if self.mj is not None:
-            if  self.mj not in self.allowed_mj_values:
+            if self.mj not in self.allowed_mj_values:
                 raise ValueError("mj is not an allowed value for this j")
-            if  self.f is not None:
+            if self.f is not None:
                 raise ValueError("Use either mj or hyperfine f/mf, not both")
-            
+
     def _check_qn_f(self):
-        '''Check Quantum number f'''
+        """Check quantum number f."""
         if self.f is not None:
             if self.f not in self.allowed_f_values:
                 raise ValueError("f is not allowed for this j and I")
 
     def _check_qn_mf(self):
-        '''Check Quantum number mf'''
+        """Check quantum number mf."""
         if self.mf is not None:
-            if  self.f is None:
+            if self.f is None:
                 raise ValueError("mf requires f")
-            if  self.mf not in self.allowed_mf_values:
+            if self.mf not in self.allowed_mf_values:
                 raise ValueError("mf is not an allowed value for this f")
-            
-    
-    # --- is it ? 
+
+    # --- Level type
     @property
     def is_fine_manifold(self) -> bool:
         return self.mj is None and self.f is None and self.mf is None
@@ -109,12 +108,19 @@ class AtomicLevel:
 
     @property
     def is_hyperfine_manifold(self) -> bool:
-        return self.f is not None and self.mf is None
+        return (
+            self.f is not None
+            and self.I is not None
+            and self.mf is None
+        )
 
     @property
     def is_hyperfine_sublevel(self) -> bool:
-        return self.f is not None and self.mf is not None
-    
+        return (
+            self.f is not None
+            and self.I is not None
+            and self.mf is not None
+        )
 
     # --- Labeling the level
     @property
@@ -133,7 +139,11 @@ class AtomicLevel:
 
     @property
     def label_hyperfine(self) -> str:
-        parts = [self.label_fine, _quantum_label("F", self.f), _quantum_label("mF", self.mf)]
+        parts = [
+            self.label_fine,
+            _quantum_label("F", self.f),
+            _quantum_label("mF", self.mf),
+        ]
         return ", ".join(part for part in parts if part is not None)
 
     @property
@@ -144,30 +154,28 @@ class AtomicLevel:
             return self.label_magnetic
         return self.label_fine
 
-
     # --- Allowed Values
     @property
     def allowed_j_values(self) -> list[float]:
-        return [abs(self.l - 0.5), self.l + 0.5] 
+        return [abs(self.l - 0.5), self.l + 0.5]
 
     @property
     def allowed_mj_values(self) -> list[float]:
-        return [ -self.j + k for k in range(int(2 * self.j) + 1) ]
+        return [-self.j + k for k in range(int(2 * self.j) + 1)]
 
     @property
-    def allowed_f_values(self) -> list[float]:   # Rb85
+    def allowed_f_values(self) -> list[float]:
         if self.I is None:
-            raise ValueError("Hyperfine Level require a nuclear spin I")
-        f_min = abs(self.j - self.I)            
+            raise ValueError("Hyperfine Level requires a nuclear spin I")
+        f_min = abs(self.j - self.I)
         f_max = self.j + self.I
         return [f_min + k for k in range(int(f_max - f_min) + 1)]
 
     @property
     def allowed_mf_values(self) -> list[float]:
         if self.f is None:
-            raise ValueError("Allowed_mf_values requires f")
+            raise ValueError("Allowed mf values require f")
         return [-self.f + k for k in range(int(2 * self.f) + 1)]
-    
 
     # --- Derived Levels
     @property
@@ -176,9 +184,12 @@ class AtomicLevel:
         return AtomicLevel(self.n, self.l, self.j)
 
     @property
-    def levels_mj(self) -> dict[int , "AtomicLevel"]:
+    def levels_mj(self) -> dict[int, "AtomicLevel"]:
         """Return all fine-structure magnetic sublevels mj for this level."""
-        return {mj : AtomicLevel(self.n, self.l, self.j, mj=mj) for mj in self.allowed_mj_values}
+        return {
+            mj: AtomicLevel(self.n, self.l, self.j, mj=mj)
+            for mj in self.allowed_mj_values
+        }
 
     @property
     def levels_f(self) -> dict[int, "AtomicLevel"]:
@@ -209,18 +220,20 @@ class AtomicLevel:
 @dataclass(frozen=True)
 class AtomicSplitting:
     """Separation between two atomic levels."""
-    level_a     : AtomicLevel
-    level_b     : AtomicLevel
+
+    level_a: AtomicLevel
+    level_b: AtomicLevel
 
 
 @dataclass(frozen=True)
 class AtomicTransition:
-    """Transition between an initial and final atomic levels """
-    initial     : AtomicLevel
-    final       : AtomicLevel
-    name        : str | None = None 
-    q           : int | None = None         # Spherical polarization component: -1, 0, or +1
-    
+    """Transition between an initial and final atomic levels."""
+
+    initial: AtomicLevel
+    final: AtomicLevel
+    name: str | None = None
+    q: int | None = None  # Spherical polarization component: -1, 0, or +1
+
     @property
     def display_name(self) -> str:
         return self.name if self.name else self.label
@@ -230,32 +243,37 @@ class AtomicTransition:
         return f"Init: {self.initial.label} -->> Final: {self.final.label}"
 
 
-@dataclass(frozen=True, slots=True)
+from xscript.convert import *
+
+
+@dataclass(frozen=True)
 class AtomicLine:
-    wavelength_m    : float         
-    linewidth_hz    : float         
+    transition: AtomicTransition
+    wavelength_nm: float
+    linewidth_hz: float
 
     @property
-    def wavelength_nm(self) -> float:
-        return self.wavelength_m * 1e9
+    def wavelength_m(self) -> float:
+        return convert_nm_to_m(self.wavelength_nm)
 
     @property
     def frequency_hz(self) -> float:
-        return C / self.wavelength_m
+        return convert_nm_to_hz(self.wavelength_nm)
 
     @property
     def omega_rad_s(self) -> float:
-        return 2 * PI * self.frequency_hz
+        return convert_nm_to_rad_s(self.wavelength_nm)
 
     @property
     def gamma_rad_s(self) -> float:
-        return 2 * PI * self.linewidth_hz
-
+        """Linewidth as angular frequency in rad/s."""
+        return convert_hz_to_rad_s(self.linewidth_hz)
 
 
 # ------------------------------------------------- Atomic Transition Kinds
 class MatrixElementKind(Enum):
     """Available operator types for matrix elements."""
+
     DIPOLE = "dipole"
 
 
@@ -263,6 +281,7 @@ class MatrixElementKind(Enum):
 @dataclass(frozen=True)
 class MatrixElement:
     """Computed coupling strength associated with a transition."""
+
     name: str
     transition: AtomicTransition
     kind: MatrixElementKind
@@ -313,43 +332,47 @@ class MatrixElement:
 
         if initial.mj is not None and final.mj is not None:
             if abs((final.mj - initial.mj) - q) > 1e-12:
-                raise ValueError("Dipole transition must satisfy mj_final - mj_initial = q")
+                raise ValueError(
+                    "Dipole transition must satisfy mj_final - mj_initial = q"
+                )
 
         if initial.mf is not None and final.mf is not None:
             if abs((final.mf - initial.mf) - q) > 1e-12:
-                raise ValueError("Dipole transition must satisfy mF_final - mF_initial = q")
+                raise ValueError(
+                    "Dipole transition must satisfy mF_final - mF_initial = q"
+                )
 
     @property
     def value_Cm(self) -> float:
         if self.kind is not MatrixElementKind.DIPOLE:
             raise ValueError("value_Cm is only valid for dipole matrix elements")
         return self.value_au * EA0
-    
 
-#------------------------------------------------ Atom
-@dataclass(frozen=True, slots=True)
+
+# ------------------------------------------------ Atom
+@dataclass(frozen=True)
 class Atom:
 
-    # --- Physi Stuff 
-    name        : ClassVar[str]
-    mass_kg     : ClassVar[float]
-    mass_u      : ClassVar[float]
-    I           : ClassVar[float | None] = None
+    # --- Physics
+    name: ClassVar[str]
+    mass_kg: ClassVar[float]
+    mass_u: ClassVar[float]
+    I: ClassVar[float]
 
-    # --- Backend Stuff 
+    # --- Backend
     default_backend: ClassVar[BackendName | None] = None
 
     backend: BackendName | str | None = field(
-        default     = None,
-        repr        = False,
-        compare     = False,
+        default=None,
+        repr=False,
+        compare=False,
     )
 
     _backend: AtomBackend | None = field(
-        init        = False,
-        default     = None,
-        repr        = False,
-        compare     = False,
+        init=False,
+        default=None,
+        repr=False,
+        compare=False,
     )
 
     def __post_init__(self) -> None:
@@ -359,7 +382,6 @@ class Atom:
             else BackendName(self.backend)
         )
         object.__setattr__(self, "backend", selected)
-
 
     def _get_backend(self) -> AtomBackend:
         if self.backend is None:
@@ -371,27 +393,45 @@ class Atom:
 
         return self._backend
 
-
-    # --- Back to physics stuff
-    def level( self, n: int, l: int, j: float | int, *, 
+    # --- Physics
+    def level(
+        self,
+        n: int,
+        l: int,
+        j: float | int,
+        *,
         mj: float | int | None = None,
-        f : float | int | None = None,
-        mf: float | int | None = None,   
-        ) -> AtomicLevel:
-        """ 
-        Supported:
-            AtomicLevel(n, l, j)                                 \n -> fine-structure manifold
-            AtomicLevel(n, l, j, mj=...)                         \n -> fine-structure magnetic sublevel
-            AtomicLevel(n, l, j, f=..., I=...)                   \n -> hyperfine manifold
-            AtomicLevel(n, l, j, f=..., mf=..., I=...)           \n -> hyperfine magnetic sublevel
+        f: float | int | None = None,
+        mf: float | int | None = None,
+    ) -> AtomicLevel:
         """
-        return AtomicLevel(n=n, l=l, j=j, mj=mj, f=f, mf=mf, I = self.I)
-
+        Supported:
+            AtomicLevel(n, l, j)
+                -> fine-structure manifold
+            AtomicLevel(n, l, j, mj=...)
+                -> fine-structure magnetic sublevel
+            AtomicLevel(n, l, j, f=..., I=...)
+                -> hyperfine manifold
+            AtomicLevel(n, l, j, f=..., mf=..., I=...)
+                -> hyperfine magnetic sublevel
+        """
+        return AtomicLevel(
+            n=n,
+            l=l,
+            j=j,
+            mj=mj,
+            f=f,
+            mf=mf,
+            I=self.I,
+        )
 
 
 # ------------------------------------------------ Alkali Atom
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class AtomAlkali(Atom):
+
+    D1: ClassVar[AtomicLine]
+    D2: ClassVar[AtomicLine]
 
     # --- Backend
     def _get_backend(self) -> AtomAlkaliBackend:
@@ -405,7 +445,6 @@ class AtomAlkali(Atom):
         return self._get_backend().energy_transition_ev(transition)
 
     # --- Hyperfine
-
     def hfs_coefficients_hz(self, level: AtomicLevel) -> tuple[float, float]:
         return self._get_backend().hfs_coefficients_hz(level)
 
@@ -416,7 +455,6 @@ class AtomAlkali(Atom):
         return self._get_backend().j_half_hyperfine_splitting_rad_s(level)
 
     # --- Lifetime
-
     def lifetime_s(
         self,
         level: AtomicLevel,
@@ -430,7 +468,6 @@ class AtomAlkali(Atom):
         )
 
     # --- Saturation
-
     def saturation_intensity_w_m2(
         self,
         transition: AtomicTransition,
@@ -438,7 +475,6 @@ class AtomAlkali(Atom):
         return self._get_backend().saturation_intensity_w_m2(transition)
 
     # --- Dipole
-
     def dipole(
         self,
         initial: AtomicLevel,
@@ -468,7 +504,6 @@ class AtomAlkali(Atom):
         return self._get_backend().dipole_matrix_element(transition)
 
     # --- Reduced matrix elements
-
     def reduced_matrix_element_fj_factor(
         self,
         j_initial: float,
@@ -494,7 +529,6 @@ class AtomAlkali(Atom):
         )
 
     # --- Rabi
-
     def hyperfine_rabi_leg_rad_s(
         self,
         electric_field_v_m: float,

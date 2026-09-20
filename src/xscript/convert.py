@@ -64,15 +64,15 @@ def convert_hz_to_m(frequency_Hz: float) -> float:
     return C / frequency_Hz
 
 def convert_nm_to_hz(wavelength_nm: float) -> float:
-    """Convert wavelength in nm to frequency in Hz."""
-    return C / (wavelength_nm * 1e-9)
+    # """Convert wavelength in nm to frequency in Hz."""
+    return C /  convert_nm_to_m(wavelength_nm)
 
 def convert_hz_to_nm(frequency_Hz: float) -> float:
     """Convert frequency in Hz to wavelength in nm."""
-    return convert_hz_to_m(frequency_Hz) * 1e9
+    return  convert_m_to_nm (convert_hz_to_m(frequency_Hz))
 
-def convert_nm_to_rad(wavelength_nm: float) -> float:
-    """Convert wavelength in nm to frequency in rad."""
+def convert_nm_to_rad_s(wavelength_nm: float) -> float:
+    """Convert wavelength in nm to frequency in rad/s."""
     return 2 * PI * C / convert_nm_to_m(wavelength_nm)
 
 
@@ -100,6 +100,10 @@ def convert_hz_to_ghz(frequency_Hz: float) -> float:
 def convert_ghz_to_hz(frequency_GHz: float) -> float:
     """Convert frequency from GHz to Hz."""
     return frequency_GHz * 1e9
+
+def convert_ghz_to_nm(frequency_GHz: float) -> float:
+    """Convert frequency from GHz to Hz."""
+    return convert_hz_to_nm(convert_ghz_to_hz(frequency_GHz))
 
 def convert_hz_to_thz(frequency_Hz: float) -> float:
     """Convert frequency from Hz to THz."""
