@@ -3,13 +3,13 @@ from typing import Optional, Union
 
 from numpy import sqrt
 
-from xscript.constants import PI, C
+from xscript.constants import PI, C, H, EPSILON_0, HBAR
 
 from xscript.devices.device_laser import (
     DeviceLaserGaussian,
     DeviceLaserGaussianElliptical,
 )
-from xscript.atoms.models import AtomAlkali, AtomicLine
+from xscript.atoms.models import AtomAlkali, AtomicLine, AtomicLevel
 from xscript.tools.tools_math import (
     math_check_negative,
     math_check_nonzero,
@@ -433,8 +433,199 @@ class DeviceOpticalTweezer:
         )
 
 
+    # ------------------------------------------------------ Hyperfine-resolved AC Stark shift
 
 
+    def _hyperfine_light_shift_from_field_j(
+        self,
+        electric_field_v_m: float,
+        *,
+        f: float,
+        m_f: float,
+    ) -> float:
+        """Return the hyperfine-resolved ground-state AC Stark shift in joules.
+
+        The shift is evaluated in the rotating-wave approximation by summing
+        the off-resonant couplings to every allowed excited hyperfine state
+        of the D1 and D2 manifolds:
+
+            U_g = sum_e hbar * |Omega_ge|^2 / (4 * Delta_ge)
+
+        with Delta_ge = omega_laser - omega_ge.
+
+        The laser polarization is taken from ``laser.q`` and must be one pure
+        spherical component q = -1, 0, or +1.
+        """
+
+        q = self.laser.q
+        if q is None:
+            raise ValueError(
+                "Laser polarization must be specified for hyperfine light shifts"
+            )
+
+        ground_base = self.atom.D1.transition.initial
+        ground = AtomicLevel(
+            n=ground_base.n,
+            l=ground_base.l,
+            j=ground_base.j,
+            f=f,
+            mf=m_f,
+            I=self.atom.I,
+        )
+
+        total_shift_j = 0.0
+
+        for line in (self.atom.D1, self.atom.D2):
+            excited_base = line.transition.final
+
+            reduced_j_c_m = self.atom.reduced_matrix_element_j_Cm(
+                ground_base,
+                excited_base,
+            )
+
+            for f_excited in excited_base.allowed_f_values:
+                m_f_excited = m_f + q
+
+                if not (-f_excited <= m_f_excited <= f_excited):
+                    continue
+
+                excited = AtomicLevel(
+                    n=excited_base.n,
+                    l=excited_base.l,
+                    j=excited_base.j,
+                    f=f_excited,
+                    mf=m_f_excited,
+                    I=self.atom.I,
+                )
+
+                omega_rabi_rad_s = self.atom.hyperfine_rabi_leg_rad_s(
+                    electric_field_v_m=electric_field_v_m,
+                    reduced_j_Cm=reduced_j_c_m,
+                    initial=ground,
+                    final=excited,
+                    q=q,
+                )
+
+                transition_frequency_hz = (
+                    line.frequency_hz
+                    + self.atom.hyperfine_shift_hz(excited)
+                    - self.atom.hyperfine_shift_hz(ground)
+                )
+
+                detuning_rad_s = (
+                    2.0
+                    * PI
+                    * (
+                        self.laser.frequency_hz
+                        - transition_frequency_hz
+                    )
+                )
+
+                math_check_nonzero(
+                    detuning_rad_s=detuning_rad_s,
+                )
+
+                total_shift_j += (
+                    HBAR
+                    * abs(omega_rabi_rad_s) ** 2
+                    / (4.0 * detuning_rad_s)
+                )
+
+        return float(total_shift_j)
+
+    def light_shift_hyperfine_j(
+        self,
+        coordinates: tuple,
+        *,
+        f: float,
+        m_f: float,
+    ) -> float:
+        """Return the hyperfine-resolved AC Stark shift at ``coordinates``.
+
+        The return value is the shift of the selected |F,mF> ground state in
+        joules.
+        """
+
+        intensity_w_m2 = self.laser.intensity_w_m2(*coordinates)
+        electric_field_v_m = sqrt(
+            2.0 * intensity_w_m2 / (C * EPSILON_0)
+        )
+
+        return self._hyperfine_light_shift_from_field_j(
+            electric_field_v_m,
+            f=f,
+            m_f=m_f,
+        )
+
+    def light_shift_hyperfine_focus_j(
+        self,
+        *,
+        f: float,
+        m_f: float,
+    ) -> float:
+        """Return the hyperfine-resolved AC Stark shift at the beam focus."""
+
+        return self._hyperfine_light_shift_from_field_j(
+            self.laser.electric_field_amplitude_v_m,
+            f=f,
+            m_f=m_f,
+        )
+
+    def differential_hyperfine_light_shift_hz(
+        self,
+        coordinates: tuple,
+        *,
+        f_lower: float,
+        f_upper: float,
+        m_f: float,
+    ) -> float:
+        """Return the differential light shift of a Delta-mF=0 transition.
+
+        Sign convention:
+
+            delta_nu = (U_upper - U_lower) / h
+
+        A positive value increases the transition frequency.
+        """
+
+        lower_shift_j = self.light_shift_hyperfine_j(
+            coordinates,
+            f=f_lower,
+            m_f=m_f,
+        )
+        upper_shift_j = self.light_shift_hyperfine_j(
+            coordinates,
+            f=f_upper,
+            m_f=m_f,
+        )
+
+        return float(
+            (upper_shift_j - lower_shift_j) / H
+        )
+
+    def differential_hyperfine_light_shift_focus_hz(
+        self,
+        *,
+        f_lower: float,
+        f_upper: float,
+        m_f: float,
+    ) -> float:
+        """Return the differential hyperfine light shift at the beam focus."""
+
+        lower_shift_j = self.light_shift_hyperfine_focus_j(
+            f=f_lower,
+            m_f=m_f,
+        )
+        upper_shift_j = self.light_shift_hyperfine_focus_j(
+            f=f_upper,
+            m_f=m_f,
+        )
+
+        return float(
+            (upper_shift_j - lower_shift_j) / H
+        )
+
+# ---------------------------------------
 __all__ = [
     "DeviceOpticalTweezer",
 ]

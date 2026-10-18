@@ -2,14 +2,10 @@
 # -------------------------------------------------
 if __name__ == "__main__":
 
-    from xscript.tools import (
-        plot_grid,
-        plot_line,
-        plot_report,
-        plot_show,
-        plot_discard
-    )
+    import numpy as np 
+    from xscript.tools import * 
 
+    
     rng = np.random.default_rng(0)
 
 
