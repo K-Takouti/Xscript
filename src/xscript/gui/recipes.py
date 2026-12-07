@@ -158,7 +158,7 @@ def run_tweezer_profile(job, snapshot: ExperimentSnapshot) -> RunView:
     import numpy as np
     from xscript.devices import DeviceLaserGaussianElliptical
     from xscript.simulations import SimulationProgress
-    from xscript.simulations.recording import make_run_metadata
+    from xscript.simulations import make_run_metadata
 
     job.raise_if_cancelled()
     settings = snapshot.settings

@@ -1,18 +1,25 @@
 # Simulation recording refactor
 
-Copy the four files in `xscript/` into your **existing** `xscript` package. Do not replace your existing `xscript/__init__.py`. `recording.py` is a compatibility facade, so existing imports from `xscript.recording` continue to work (including `_HistoryRecorder` and `make_run_metadata`). The three implementation modules are:
+Public recording imports come from `xscript.simulations`; `__init__.py` exports
+`RunParameter`, `RunProvenance`, `make_run_metadata`, `RecordedSimulation`,
+`SimulationArchive`, `save_run`, and `load_run`. Implementation modules are:
 
 - `recorder.py`: growable RAM/disk history recorder and checkpoints.
 - `provenance.py`: run parameters and reproducibility metadata.
 - `archive.py`: validated NPZ save/load without pickle.
 
-Run the tests from the project root using `python -m pytest -q tests/test_recording.py` (requires NumPy and pytest).
+Run the tests from the project root using `python -m pytest -q tests/simulations/test_recording.py` (requires NumPy and pytest).
 
 Disk checkpoints default to once per frame (backward compatible). To reduce I/O, pass `checkpoint_interval=10` to `_HistoryRecorder`; the last up-to-9 frames may then be lost if the process crashes before `finish()` or `flush()`.
 
 Example: `_HistoryRecorder(capacity=0, directory="my_run", max_capacity=1000, checkpoint_interval=10)`.
 
 ## Compatibility notes
+
+The former `xscript.simulations.recording` and `.records` paths are aliases to
+the package API, registered in `__init__.py`. No forwarding `recording.py` is
+needed. Internal code imports directly from the implementation modules;
+`_HistoryRecorder` lives in `recorder.py` and is a private helper.
 
 The existing schema version 1 for NPZ archives and `checkpoints.json` is unchanged. Checkpoint manifests must be read by filename; after buffer growth or dtype changes, the manifest may refer to a new versioned `.npy` filename. A reader must not assume the names `steps.npy` or `quantity_0.npy` are permanent.
 

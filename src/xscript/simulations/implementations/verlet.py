@@ -22,7 +22,7 @@ from xscript.simulations.core import (
     SimulationState,
     when,
 )
-from xscript.simulations.recording import RunProvenance, make_run_metadata
+from xscript.simulations.provenance import RunProvenance, make_run_metadata
 
 
 PhysicalModelT = TypeVar("PhysicalModelT", bound=PhysicalModel)

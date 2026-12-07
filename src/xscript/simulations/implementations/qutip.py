@@ -20,7 +20,7 @@ from xscript.simulations.core import (
     SimulationRunner,
     SimulationState,
 )
-from xscript.simulations.recording import RunProvenance, make_run_metadata
+from xscript.simulations.provenance import RunProvenance, make_run_metadata
 
 if TYPE_CHECKING:
     from qutip import MESolver, Qobj, SESolver

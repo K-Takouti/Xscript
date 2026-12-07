@@ -22,7 +22,9 @@ xscript/
             solver.py         native solver construction, start, step
     simulations/
         core.py               shared contracts, run loop, recording policy and stopping
-        recording.py          history buffers, provenance and numerical archives
+        recorder.py           RAM/disk history buffers and checkpoints
+        provenance.py         run inputs and reproducibility metadata
+        archive.py            numerical archive save/load
         implementations/      collection of concrete simulation implementations
             qutip.py          checkpoint scheduling for the native QuTiP backend
             verlet.py         classical motion, integrators and run setup
@@ -40,8 +42,8 @@ xscript/
 
 ## Shared machinery and simulation implementations
 
-`simulations/core.py` and `simulations/recording.py` provide the machinery shared
-by all simulation types. Concrete simulations live under
+`simulations/core.py`, `recorder.py`, `provenance.py`, and `archive.py` provide
+the machinery shared by all simulation types. Concrete simulations live under
 `simulations/implementations/`, with each module owning its configuration, runtime
 state, stepping integration and public run function. New simulation types belong
 in that collection; shared run-control or storage behavior belongs in the parent
@@ -53,10 +55,13 @@ because it runs arbitrary callables in background processes, including functions
 that are not simulations.
 
 The public imports from `xscript.simulations` remain available. Earlier imports
-from `xscript.simulations.base_simulation`, `.records`, `.qutip`, and `.verlet`
+from `xscript.simulations.base_simulation`, `.recording`, `.records`, `.qutip`, and `.verlet`
 are compatibility aliases registered in the package's `__init__.py`; they refer
 to the same modules and classes without duplicate implementation files. New code
-uses `core`, `recording`, and `implementations.qutip` or `implementations.verlet`.
+uses the package API for public recording names, `recorder` for the private history
+helper, and `implementations.qutip` or `implementations.verlet` for concrete solvers.
+The recording aliases point to the package API; internal modules import the
+underlying implementations directly to avoid circular imports.
 
 ## QuTiP responsibilities
 
@@ -347,7 +352,7 @@ recipe contracts.
 
 ## Provenance and archives
 
-The runner owns when to record, while `recording.py` owns how histories are stored.
+The runner owns when to record, while `recorder.py` owns how histories are stored.
 `RecordingPolicy` lives in `core.py` alongside the run loop. It combines periodic
 steps, explicit steps, read-only conditions and changes in a named quantity. Its
 `at_times` constructor maps requested physical times onto a supplied checkpoint

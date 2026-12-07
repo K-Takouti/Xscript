@@ -10,7 +10,7 @@ from typing import Callable, Iterator, Literal, Optional, Protocol, Sequence, Un
 
 import numpy as np
 
-from .recording import _HistoryRecorder
+from xscript.simulations.recorder import _HistoryRecorder
 
 
 # ----------------------------------- State

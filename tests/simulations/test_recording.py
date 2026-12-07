@@ -8,10 +8,11 @@ import json
 import numpy as np
 import pytest
 
-from xscript.simulations.recording import (
-    RunParameter, RunProvenance, SimulationArchive, _HistoryRecorder,
+from xscript.simulations import (
+    RunParameter, RunProvenance, SimulationArchive,
     load_run, make_run_metadata, save_run,
 )
+from xscript.simulations.recorder import _HistoryRecorder
 
 @pytest.mark.parametrize("directory", [None, "disk"])
 def test_recording_growth_and_dtype_promotion(tmp_path, directory):

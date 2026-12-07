@@ -822,7 +822,7 @@ arguments from the earlier interface have moved to `qutip_run_sim`.
 - `xscript.physics`: Physical-model and adapter base classes; reusable models in `physics.models`.
 - `xscript.physics.pulses`: Physical pulse envelopes, independent of hardware calibration.
 - `xscript.physics.experiments`: Physical experiment compositions and shared run recipes.
-- `xscript.simulations`: Public simulation API, shared run control in `core.py`, and storage in `recording.py`.
+- `xscript.simulations`: Public simulation API, shared run control in `core.py`, and recording in `recorder.py`, `provenance.py`, and `archive.py`.
 - `xscript.simulations.implementations`: Concrete simulations, grouped into `qutip.py` and `verlet.py`.
 - `xscript.execution`: Process jobs, progress delivery, and cooperative cancellation.
 - `xscript.gui`: Optional PyQt6 application, generated controls, and frontend bindings.
@@ -830,7 +830,7 @@ arguments from the earlier interface have moved to `qutip_run_sim`.
 
 Public imports from `xscript.simulations`, including `VerletConfig` and
 `verlet_run_sim`, remain unchanged. Earlier module paths (`simulations.verlet`,
-`simulations.qutip`, `simulations.base_simulation`, and `simulations.records`)
+`simulations.qutip`, `simulations.base_simulation`, `simulations.recording`, and `simulations.records`)
 remain compatibility aliases. New implementation-specific imports use
 `xscript.simulations.implementations.verlet` or `.qutip`.
 
