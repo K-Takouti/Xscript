@@ -1,21 +1,28 @@
-from xscript.simulations.verlet import *
+from xscript.simulations.implementations.verlet import (
+    VerletConfig,
+    VerletModel,
+    VerletState,
+    verlet_escape,
+    verlet_quantity,
+    verlet_run_sim,
+    when,
+)
 from xscript.tools.tools_plot import *
 
 import numpy as np
 
 
 # ----------------------------------- Config
-
 config = VerletConfig(
     num_points=6,
     num_steps=30000,
     save_every=10,
     dt=0.01,
+    method="midpoint",  # The damping forces depend on velocity.
 )
 
 
 # ----------------------------------- Parameters
-
 delta = 0.2
 alpha = -1.0
 beta = 1.0
@@ -36,18 +43,15 @@ escape_position = 1.5
 
 
 # ----------------------------------- Initial state
-
-def get_init_position(idx):
+def get_init_position(idx: int) -> float:
     return 0.2 + idx * 0.0001
 
-
-def get_init_velocity(idx):
+def get_init_velocity(idx: int) -> float:
     return 0.0
 
 
 # ----------------------------------- Accelerations
-
-def duffing(state, time):
+def duffing(state: VerletState, time: float) -> np.ndarray:
     x = state.positions
 
     return (
@@ -55,22 +59,20 @@ def duffing(state, time):
         - beta * x**3
     )
 
-
-def damping(state, time):
+def damping(state: VerletState, time: float) -> np.ndarray:
     return (
         -delta
         * state.velocities
     )
 
-
-def external_force(state, time):
+def external_force(state: VerletState, time: float) -> np.float64:
     return (
         drive_amp
         * np.cos(drive_freq * time)
     )
 
-
-def random_heating(state, time):
+def random_heating(state: VerletState, time: float) -> None:
+    """Apply one discrete stochastic kick after each deterministic integration step."""
     shape = state.positions.shape
 
     noise = rng.normal(
@@ -90,10 +92,12 @@ def random_heating(state, time):
         size=shape,
     )
 
-    return noise + spike * spike_noise
+    state.velocities[state.active] += (
+        np.sqrt(config.dt) * (noise + spike * spike_noise)[state.active]
+    )
 
 
-def high_speed_damping(state, time):
+def high_speed_damping(state: VerletState, time: float) -> np.ndarray:
     return (
         -emergency_damping
         * state.velocities
@@ -101,8 +105,7 @@ def high_speed_damping(state, time):
 
 
 # ----------------------------------- Quantities
-
-def energy_fn(state, time):
+def energy_fn(state: VerletState, time: float) -> np.ndarray:
     x = state.positions[:, 0]
     v = state.velocities[:, 0]
 
@@ -115,28 +118,24 @@ def energy_fn(state, time):
 
     return kinetic + potential
 
-
 energy = verlet_quantity(
     "energy",
     energy_fn,
 )
 
-
 # ----------------------------------- Conditions
 
-def is_too_fast(state, time):
+def is_too_fast(state: VerletState, time: float) -> np.ndarray:
     return (
         np.abs(state.velocities[:, 0])
         > speed_limit
     )
 
-
-def has_escaped(state, time):
+def has_escaped(state: VerletState, time: float) -> np.ndarray:
     return (
         np.abs(state.positions[:, 0])
         > escape_position
     )
-
 
 # ----------------------------------- Model
 
@@ -152,7 +151,6 @@ model = VerletModel(
         duffing,
         damping,
         external_force,
-        random_heating,
 
         when(
             is_too_fast,
@@ -161,21 +159,18 @@ model = VerletModel(
     ],
 
     actions=[
+        random_heating,
         when( has_escaped, verlet_escape()),
     ],
 )
 
-
 # ----------------------------------- Run
-
 result = verlet_run_sim(
     config,
     model,
 )
 
-
 # ----------------------------------- Results
-
 print(
     "Steps completed:",
     result.steps_completed,
@@ -191,11 +186,8 @@ print(
     result.escape_probability,
 )
 
-
 # ----------------------------------- Position vs time
-
 axes = plot_grid(config.num_points)
-
 for idx, ax in enumerate(axes):
 
     plot_line(
@@ -212,9 +204,7 @@ for idx, ax in enumerate(axes):
 
 
 # ----------------------------------- Phase space
-
 axes = plot_grid(config.num_points)
-
 for idx, ax in enumerate(axes):
 
     plot_line(
@@ -231,9 +221,7 @@ for idx, ax in enumerate(axes):
 
 
 # ----------------------------------- Energy
-
 axes = plot_grid(config.num_points)
-
 for idx, ax in enumerate(axes):
 
     plot_line(
@@ -247,6 +235,5 @@ for idx, ax in enumerate(axes):
 
         ax=ax,
     )
-
 
 plot_show()

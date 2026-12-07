@@ -1,37 +1,77 @@
+"""Classical particle simulation with Velocity-Verlet and midpoint integration."""
+
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import Callable, Sequence
+from dataclasses import dataclass, field
+from numbers import Integral
+from pathlib import Path
+from typing import Callable, Literal, Optional, Sequence, TypeVar, Union
 
 import numpy as np
 
-from xscript.simulations.base_simulation import (
+from xscript.physics import ModelAdapter, PhysicalModel
+from xscript.simulations.core import (
+    RecordingPolicy,
     SimulationConditional,
     SimulationConfig,
     SimulationContext,
+    SimulationFinishReason,
+    SimulationProgress,
     SimulationQuantity,
     SimulationRunner,
     SimulationState,
     when,
 )
+from xscript.simulations.recording import RunProvenance, make_run_metadata
+
+
+PhysicalModelT = TypeVar("PhysicalModelT", bound=PhysicalModel)
 
 
 # ----------------------------------- Configuration
-@dataclass(frozen=True, kw_only=True)
+@dataclass(frozen=True, init=False)
 class VerletConfig(SimulationConfig):
-    """Configuration for a Velocity-Verlet simulation."""
+    """Classical integration settings; dt is in seconds.
+
+    Use velocity_verlet for position/time-dependent accelerations. Use midpoint
+    for deterministic velocity-dependent accelerations such as damping. Both
+    methods are second order within their contracts; neither is an SDE solver.
+    """
 
     num_points: int
     dt: float
+    method: Literal["velocity_verlet", "midpoint"] = "velocity_verlet"
+
+    # Explicit initialization preserves keyword-only fields on Python 3.9.
+    def __init__(
+        self,
+        num_steps: int,
+        save_every: int = 10,
+        *,
+        num_points: int,
+        dt: float,
+        method: Literal["velocity_verlet", "midpoint"] = "velocity_verlet",
+    ) -> None:
+        object.__setattr__(self, "num_steps", num_steps)
+        object.__setattr__(self, "save_every", save_every)
+        object.__setattr__(self, "num_points", num_points)
+        object.__setattr__(self, "dt", dt)
+        object.__setattr__(self, "method", method)
+        self.__post_init__()
 
     def __post_init__(self) -> None:
         super().__post_init__()
 
+        if isinstance(self.num_points, (bool, np.bool_)) or not isinstance(self.num_points, Integral):
+            raise TypeError("num_points must be an integer")
+
         if self.num_points <= 0:
             raise ValueError("num_points must be positive")
 
-        if self.dt <= 0:
-            raise ValueError("dt must be positive")
+        if not np.isfinite(self.dt) or self.dt <= 0:
+            raise ValueError("dt must be finite and positive")
+        if self.method not in ("velocity_verlet", "midpoint"):
+            raise ValueError("method must be 'velocity_verlet' or 'midpoint'")
 
 
 # ----------------------------------- State
@@ -60,21 +100,44 @@ VerletActionFunction = Callable[[VerletState, float], object]
 VerletConditionFunction = Callable[[VerletState, float], object]
 VerletQuantityFunction = Callable[[VerletState, float], object]
 
-VerletAcceleration = VerletAccelerationFunction | SimulationConditional
-VerletAction = VerletActionFunction | SimulationConditional
+VerletAcceleration = Union[VerletAccelerationFunction, SimulationConditional]
+VerletAction = Union[VerletActionFunction, SimulationConditional]
 
 
 # ----------------------------------- Model
 @dataclass(frozen=True)
 class VerletModel:
-    """Physical definition of a Velocity-Verlet simulation."""
+    """Inputs for a Velocity-Verlet simulation.
 
-    position_fn: VerletInitialFunction
-    velocity_fn: VerletInitialFunction
+    Initializers may be supplied here or at run time. Existing direct models can
+    also supply quantities, actions and stopping conditions; run arguments add
+    to those selections. Physical-model adapters can supply just accelerations.
+    """
+
+    position_fn: Optional[VerletInitialFunction] = None
+    velocity_fn: Optional[VerletInitialFunction] = None
     quantities: Sequence[SimulationQuantity] = ()
     accelerations: Sequence[VerletAcceleration] = ()
     actions: Sequence[VerletAction] = ()
     stop_conditions: Sequence[VerletConditionFunction] = ()
+
+
+@dataclass(frozen=True)
+class VerletAdapter(ModelAdapter[PhysicalModelT, VerletModel]):
+    """Translate a physical model for Xscript's own Velocity-Verlet integrator.
+
+    Model-specific mathematics lives in the supplied builder. The builder
+    returns ``VerletModel``; preparation and run choices may be supplied later.
+    This adapter performs no integration and imports no physical model classes.
+    """
+
+    build_model: Callable[[PhysicalModelT], VerletModel]
+
+    def adapt(self, model: PhysicalModelT) -> VerletModel:
+        translated = self.build_model(model)
+        if not isinstance(translated, VerletModel):
+            raise TypeError("A Verlet adapter builder must return a VerletModel")
+        return translated
 
 
 # ----------------------------------- Small adapters
@@ -163,7 +226,7 @@ def _apply_action(
     action: VerletAction,
     state: VerletState,
     time: float,
-    allowed_mask: np.ndarray | None = None,
+    allowed_mask: Optional[np.ndarray] = None,
 ) -> bool:
     if isinstance(action, SimulationConditional):
         mask = _condition_mask(action.condition, state, time)
@@ -205,6 +268,8 @@ def _acceleration_values(
     target_shape: tuple[int, ...],
 ) -> np.ndarray:
     array = np.asarray(values, dtype=float)
+    if not np.all(np.isfinite(array)):
+        raise ValueError("acceleration must contain only finite values")
 
     try:
         return np.array(
@@ -263,9 +328,9 @@ def _evaluate_accelerations(
     # simulation. This prevents escaped particles from affecting interactions.
     active_state = VerletState(
         active=np.ones(np.count_nonzero(active), dtype=bool),
-        positions=state.positions[active].copy(),
-        velocities=state.velocities[active].copy(),
-        accelerations=state.accelerations[active].copy(),
+        positions=state.positions[active],
+        velocities=state.velocities[active],
+        accelerations=state.accelerations[active],
     )
 
     active_total = np.zeros_like(active_state.positions, dtype=float)
@@ -289,10 +354,13 @@ def _initial_vector(
 ) -> np.ndarray:
     value = np.asarray(function(index), dtype=float)
 
+    if not np.all(np.isfinite(value)):
+        raise ValueError(f"{name} must return finite values")
+
     if value.ndim == 0:
         value = value.reshape(1)
 
-    if value.ndim != 1:
+    if value.ndim != 1 or value.size == 0:
         raise ValueError(
             f"{name} must return a scalar or one-dimensional vector"
         )
@@ -303,14 +371,22 @@ def _initial_vector(
 def _init_state(
     model: VerletModel,
     config: VerletConfig,
+    *,
+    position_fn: Optional[VerletInitialFunction] = None,
+    velocity_fn: Optional[VerletInitialFunction] = None,
 ) -> VerletState:
+    position_fn = model.position_fn if position_fn is None else position_fn
+    velocity_fn = model.velocity_fn if velocity_fn is None else velocity_fn
+    if position_fn is None or velocity_fn is None:
+        raise ValueError("Supply position_fn and velocity_fn on the VerletModel or in verlet_run_sim")
+
     positions = np.stack([
-        _initial_vector(model.position_fn, index, "position_fn")
+        _initial_vector(position_fn, index, "position_fn")
         for index in range(config.num_points)
     ])
 
     velocities = np.stack([
-        _initial_vector(model.velocity_fn, index, "velocity_fn")
+        _initial_vector(velocity_fn, index, "velocity_fn")
         for index in range(config.num_points)
     ])
 
@@ -339,7 +415,7 @@ def _init_state(
 # ----------------------------------- Stepper
 @dataclass
 class VerletStepperVelocity:
-    """Velocity-Verlet numerical stepper."""
+    """Second-order Velocity-Verlet for position/time-dependent accelerations."""
 
     accelerations: Sequence[VerletAcceleration]
 
@@ -376,6 +452,31 @@ class VerletStepperVelocity:
         state.accelerations[~active] = 0.0
 
 
+@dataclass
+class VerletStepperMidpoint:
+    """Explicit second-order Runge–Kutta on (position, velocity).
+
+    Acceleration callbacks must be deterministic and read-only. Actions run only
+    after the complete step, and can implement discrete kicks separately.
+    """
+
+    accelerations: Sequence[VerletAcceleration]
+
+    def step(self, state: VerletState, context: SimulationContext) -> None:
+        active = state.active
+        if not np.any(active):
+            return
+        dt = _verlet_config(context).dt
+        time = _verlet_time(context)
+        midpoint = _copy_state(state)
+        midpoint.positions[active] += 0.5 * dt * state.velocities[active]
+        midpoint.velocities[active] += 0.5 * dt * state.accelerations[active]
+        acceleration = _evaluate_accelerations(self.accelerations, midpoint, time - 0.5 * dt)
+        state.positions[active] += dt * midpoint.velocities[active]
+        state.velocities[active] += dt * acceleration[active]
+        state.accelerations = _evaluate_accelerations(self.accelerations, state, time)
+
+
 # ----------------------------------- Built-in quantities
 def _position(state: VerletState, time: float) -> np.ndarray:
     return state.positions
@@ -397,6 +498,8 @@ class VerletResult:
     quantity_history: dict[str, np.ndarray]
     final_state: VerletState
     steps_completed: int
+    finish_reason: SimulationFinishReason = "completed"
+    metadata: dict = field(default_factory=dict)
 
     @property
     def hist_position(self) -> np.ndarray:
@@ -434,7 +537,7 @@ class VerletResult:
 # ----------------------------------- Runner adapters
 def _runner_action(
     action: VerletAction,
-    stepper: VerletStepperVelocity,
+    accelerations: Sequence[VerletAcceleration],
 ) -> Callable[[SimulationState, SimulationContext], bool]:
     def apply(state: SimulationState, context: SimulationContext) -> bool:
         if not isinstance(state, VerletState):
@@ -450,7 +553,7 @@ def _runner_action(
 
         if changed:
             state.accelerations = _evaluate_accelerations(
-                stepper.accelerations,
+                accelerations,
                 state,
                 time,
             )
@@ -475,41 +578,110 @@ def _runner_stop_condition(
 def verlet_run_sim(
     config: VerletConfig,
     model: VerletModel,
+    *,
+    position_fn: Optional[VerletInitialFunction] = None,
+    velocity_fn: Optional[VerletInitialFunction] = None,
+    record: Union[str, Sequence[str]] = ("position", "velocity", "escaped"),
+    quantities: Sequence[SimulationQuantity] = (),
+    actions: Sequence[VerletAction] = (),
+    stop_conditions: Sequence[VerletConditionFunction] = (),
+    on_progress: Optional[Callable[[SimulationProgress], None]] = None,
+    should_cancel: Optional[Callable[[], bool]] = None,
+    progress_interval_s: float = 0.1,
+    provenance: Optional[RunProvenance] = None,
+    recording_directory: Optional[Union[str, Path]] = None,
+    recording: Optional[RecordingPolicy] = None,
 ) -> VerletResult:
-    state = _init_state(model, config)
-    stepper = VerletStepperVelocity(model.accelerations)
+    """Run a direct or adapted model through the shared SimulationRunner.
+
+    Run-time initializers override those on the model when supplied. Quantities,
+    actions and stopping conditions extend those on the model. In each category,
+    model entries precede run-time additions. ``record`` selects automatic position,
+    velocity and escape histories (all three by default; () disables them).
+    All quantity names must be distinct. The model is not modified.
+    Progress and cancellation are checked between complete steps. Cancelled runs
+    return partial recordings. Physical parameters and units can be supplied in
+    ``provenance``; initial arrays and numerical configuration are captured automatically.
+    ``recording_directory`` writes histories to memory-mapped NPY files in a new
+    directory; otherwise they use RAM. ``recording`` replaces save_every with a
+    shared RecordingPolicy; its condition receives (state, context). Known
+    schedules preallocate storage; event/change schedules grow as needed.
+    Use method='midpoint' in the configuration for velocity-dependent
+    accelerations such as damping.
+    """
+    automatic_quantities = {
+        "position": verlet_quantity("position", _position),
+        "velocity": verlet_quantity("velocity", _velocity),
+        "escaped": verlet_quantity("escaped", _escaped),
+    }
+    selected = (record,) if isinstance(record, str) else tuple(record)
+    if any(not isinstance(name, str) or name not in automatic_quantities for name in selected):
+        raise ValueError("record may contain only 'position', 'velocity', and 'escaped'")
+    run_quantities = [automatic_quantities[name] for name in selected]
+    run_quantities.extend((*model.quantities, *quantities))
+    names = [item.name for item in run_quantities]
+    if len(names) != len(set(names)):
+        raise ValueError("Quantity names must be unique")
+    state = _init_state(
+        model, config, position_fn=position_fn, velocity_fn=velocity_fn
+    )
+    stepper_type = (
+        VerletStepperMidpoint if config.method == "midpoint" else VerletStepperVelocity
+    )
+    stepper = stepper_type(model.accelerations)
+    recording_policy = (
+        recording if recording is not None else RecordingPolicy(every=config.save_every)
+    )
+    metadata = make_run_metadata(
+        config,
+        backend={"name": "xscript", "solver": config.method},
+        preparation={"positions": state.positions, "velocities": state.velocities},
+        provenance=provenance,
+        callbacks={
+            "accelerations": model.accelerations,
+            "quantities": run_quantities,
+            "actions": [*model.actions, *actions],
+            "stop_conditions": [*model.stop_conditions, *stop_conditions],
+        },
+        recording=recording_policy,
+    )
 
     runner = SimulationRunner(
         config=config,
         stepper=stepper,
         actions=[
-            _runner_action(action, stepper)
-            for action in model.actions
+            _runner_action(action, model.accelerations)
+            for action in (*model.actions, *actions)
         ],
         stop_conditions=[
             _runner_stop_condition(condition)
-            for condition in model.stop_conditions
+            for condition in (*model.stop_conditions, *stop_conditions)
         ],
-        quantities=[
-            verlet_quantity("position", _position),
-            verlet_quantity("velocity", _velocity),
-            verlet_quantity("escaped", _escaped),
-            *model.quantities,
-        ],
+        quantities=run_quantities,
+        recording=recording_policy,
     )
 
-    step_history, quantity_history, steps_completed = runner.run(state)
+    outcome = runner.run(
+        state,
+        on_progress=on_progress,
+        should_cancel=should_cancel,
+        progress_interval_s=progress_interval_s,
+        recording_directory=recording_directory,
+    )
 
     return VerletResult(
-        step_history=step_history,
-        hist_time=step_history.astype(float) * config.dt,
-        quantity_history=quantity_history,
+        step_history=outcome.step_history,
+        hist_time=outcome.step_history.astype(float) * config.dt,
+        quantity_history=outcome.quantity_history,
         final_state=_copy_state(state),
-        steps_completed=steps_completed,
+        steps_completed=outcome.steps_completed,
+        finish_reason=outcome.finish_reason,
+        metadata=metadata,
     )
 
 
 __all__ = [
+    "VerletAdapter",
     "VerletConfig",
     "VerletModel",
     "VerletResult",

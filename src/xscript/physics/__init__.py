@@ -1,20 +1,5 @@
+"""Base classes for physical models, experiments and adapters."""
 
-from .scatter import (
-    scatter_rate_hz,
-    scatter_result,
-    ResultScattering,
-    report_scattering,
-    )
+from .base_model import ModelAdapter, PhysicalExperiment, PhysicalModel
 
-
-
-
-
-
-__all__ = [ 
-
-    'scatter_rate_hz',
-    'scatter_result',
-    'ResultScattering',
-    'report_scattering',
-]
+__all__ = ["PhysicalModel", "ModelAdapter", "PhysicalExperiment"]

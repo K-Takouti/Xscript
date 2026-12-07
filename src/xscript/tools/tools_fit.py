@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import inspect
 from dataclasses import dataclass
-from typing import Callable, Iterator
+from typing import Callable, Iterator, Optional, Union
 
 import numpy as np
 from scipy.optimize import curve_fit
@@ -58,7 +58,7 @@ class FitResult:
         """Root-mean-square residual."""
         return float(np.sqrt(np.mean(self.residuals**2)))
 
-    def __getitem__(self, key: str | int | slice):
+    def __getitem__(self, key: Union[str, int, slice]):
         """Access a fitted parameter by name, index, or slice."""
         if isinstance(key, str):
             try:
@@ -98,7 +98,7 @@ def _fit_parameter_names(
     model_parameters = parameters[1:]
 
     names: list[str] = []
-    variadic_name: str | None = None
+    variadic_name: Optional[str] = None
 
     for parameter in model_parameters:
 

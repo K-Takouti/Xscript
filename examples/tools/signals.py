@@ -1,3 +1,14 @@
+"""Signal examples, including peak exclusion, baseline fitting and residual noise.
+
+The baseline example uses a linear model because the synthetic background is a
+linear drift. Choose a model appropriate to the apparatus; inspect baseline-only
+residuals for remaining structure before treating their spread as noise.
+"""
+
+
+def linear_baseline(x, offset, slope):
+    return offset + slope * x
+
 
 # -------------------------------------------------
 if __name__ == "__main__":
@@ -202,8 +213,8 @@ if __name__ == "__main__":
     plot_discard()
 
     # =================================================
-    # signal_noise_estimate
-    # Signal -> Smooth -> Residuals -> Baseline noise
+    # Baseline workflow
+    # Exclude peaks -> Fit baseline samples -> Residuals -> MAD
     # =================================================
 
     x = np.linspace(0, 10, 1001)
@@ -211,7 +222,7 @@ if __name__ == "__main__":
     centers = np.array([3.0, 7.0])
     peak_half_width = 0.5
 
-    baseline = 1.0 + 0.03 * x
+    baseline = linear_baseline(x, offset=1.0, slope=0.03)
 
     peaks = (
         -1.0 * np.exp(-((x - 3.0) / 0.15) ** 2)
@@ -223,21 +234,30 @@ if __name__ == "__main__":
 
     y = baseline + peaks + noise
 
-    y_smooth = signal_filter_savgol(
-        y,
-        window_length=21,
-        polyorder=2,
-    )
-
-    residuals = y - y_smooth
-
+    # 1. Exclude known peaks, including their wings, from fitting and noise estimation.
     baseline_mask = extract_baseline_mask(
         x,
         centers,
         peak_half_width,
     )
 
-    estimated_noise_sigma = signal_noise_estimate(
+    # 2. Fit the selected baseline model using only background samples.
+    baseline_fit = fit_model(
+        x[baseline_mask],
+        y[baseline_mask],
+        func=linear_baseline,
+        initial_parameters=[np.median(y[baseline_mask]), 0.0],
+    )
+    # 3. Evaluate the fitted baseline everywhere; peaks remain in these residuals.
+    fitted_baseline = baseline_fit.func(x, *baseline_fit.parameters)
+    residuals = y - fitted_baseline
+    # 4. Estimate spread only outside peaks. baseline_fit.residuals contains
+    # exactly those fitted background samples and is useful for inspection.
+    estimated_noise_sigma = signal_noise_mad(residuals, mask=baseline_mask)
+
+    # The existing smoothing-based estimate is a different workflow: its residual
+    # spread also depends on the smoothing window and frequency response.
+    smoothing_noise_sigma = signal_noise_estimate(
         x,
         y,
         centers,
@@ -253,25 +273,27 @@ if __name__ == "__main__":
         y,
         ax=axes[0],
         label="signal",
-        title="Noise estimate: signal",
+        title="Linear baseline fit excluding known peaks",
         x_label="x",
         y_label="y",
     )
 
     plot_line(
         x,
-        y_smooth,
+        fitted_baseline,
         ax=axes[0],
-        label="smoothed",
+        label="fitted baseline",
     )
 
     plot_line(
-        x,
-        residuals,
+        baseline_fit.x,
+        baseline_fit.residuals,
         ax=axes[1],
-        title="Savitzky-Golay residuals",
+        title="Baseline-only fit residuals",
         x_label="x",
         y_label="Residual",
+        marker=".",
+        linestyle="none",
     )
 
     plot_line(
@@ -287,10 +309,14 @@ if __name__ == "__main__":
     plot_report(
         ("true noise sigma", true_noise_sigma),
         ("estimated sigma", estimated_noise_sigma),
+        ("smoothing residual sigma", smoothing_noise_sigma),
         ax=axes[1],
     )
+    print("Baseline fit:", baseline_fit.params)
+    print(f"Baseline residual MAD sigma: {estimated_noise_sigma:.6g}")
 
 
+    plot_show()
     plot_discard()
 
 

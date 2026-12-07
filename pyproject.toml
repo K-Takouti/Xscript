@@ -51,6 +51,14 @@ dependencies = [
 
 
 [project.optional-dependencies]
+gui = [
+    "PyQt6>=6.5,<7",
+]
+
+qutip = [
+    "qutip>=5.0,<6",
+]
+
 arc = [
     "ARC-Alkali-Rydberg-Calculator>=3.10,<3.11",
 ]
@@ -61,6 +69,9 @@ dev = [
     "ruff",
     "twine",
 ]
+
+[project.gui-scripts]
+xscript-gui = "xscript.gui:main"
 
 
 [project.urls]

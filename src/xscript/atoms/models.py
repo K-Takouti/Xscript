@@ -2,8 +2,10 @@ from __future__ import annotations
 
 from enum import Enum
 from fractions import Fraction
+from math import isfinite
+from numbers import Integral, Real
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, ClassVar, cast
+from typing import TYPE_CHECKING, ClassVar, Optional, Union, cast
 
 from xscript.constants import PI, EA0, C
 
@@ -13,7 +15,7 @@ if TYPE_CHECKING:
     from xscript.backends.base import AtomBackend, AtomAlkaliBackend
 
 # -------------------------------------------------- Helpers
-def _half_integer_label(x: float | int) -> str:
+def _half_integer_label(x: Union[float, int]) -> str:
     frac = Fraction(x).limit_denominator()
     return (
         f"{frac.numerator}/{frac.denominator}"
@@ -22,7 +24,7 @@ def _half_integer_label(x: float | int) -> str:
     )
 
 
-def _quantum_label(name: str, value: float | int | None) -> str | None:
+def _quantum_label(name: str, value: Optional[Union[float, int]]) -> Optional[str]:
     if value is None:
         return None
     return f"{name}={_half_integer_label(value)}"
@@ -43,13 +45,27 @@ class AtomicLevel:
     # --- Quantum Numbers
     n: int
     l: int
-    j: float | int
-    mj: float | int | None = None
-    f: float | int | None = None
-    mf: float | int | None = None
-    I: float | int | None = None
+    j: Union[float, int]
+    mj: Optional[Union[float, int]] = None
+    f: Optional[Union[float, int]] = None
+    mf: Optional[Union[float, int]] = None
+    I: Optional[Union[float, int]] = None
 
     def __post_init__(self):
+        for name in ("n", "l"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, Integral):
+                raise TypeError(f"{name} must be an integer")
+        for name in ("j", "mj", "f", "mf", "I"):
+            value = getattr(self, name)
+            if value is None and name != "j":
+                continue
+            if isinstance(value, bool) or not isinstance(value, Real):
+                raise TypeError(f"{name} must be a real integer or half-integer")
+            if not isfinite(value) or not float(2 * value).is_integer():
+                raise ValueError(f"{name} must be a finite integer or half-integer")
+        if self.I is not None and self.I < 0:
+            raise ValueError("I must be non-negative")
         self._check_qn_n()
         self._check_qn_l()
         self._check_qn_j()
@@ -231,8 +247,8 @@ class AtomicTransition:
 
     initial: AtomicLevel
     final: AtomicLevel
-    name: str | None = None
-    q: int | None = None  # Spherical polarization component: -1, 0, or +1
+    name: Optional[str] = None
+    q: Optional[int] = None  # Spherical polarization component: -1, 0, or +1
 
     @property
     def display_name(self) -> str:
@@ -251,6 +267,12 @@ class AtomicLine:
     transition: AtomicTransition
     wavelength_nm: float
     linewidth_hz: float
+
+    def __post_init__(self) -> None:
+        for name in ("wavelength_nm", "linewidth_hz"):
+            value = getattr(self, name)
+            if not isfinite(value) or value <= 0:
+                raise ValueError(f"{name} must be finite and positive")
 
     @property
     def wavelength_m(self) -> float:
@@ -360,15 +382,15 @@ class Atom:
     I: ClassVar[float]
 
     # --- Backend
-    default_backend: ClassVar[BackendName | None] = None
+    default_backend: ClassVar[Optional[BackendName]] = None
 
-    backend: BackendName | str | None = field(
+    backend: Optional[Union[BackendName, str]] = field(
         default=None,
         repr=False,
         compare=False,
     )
 
-    _backend: AtomBackend | None = field(
+    _backend: Optional[AtomBackend] = field(
         init=False,
         default=None,
         repr=False,
@@ -398,11 +420,11 @@ class Atom:
         self,
         n: int,
         l: int,
-        j: float | int,
+        j: Union[float, int],
         *,
-        mj: float | int | None = None,
-        f: float | int | None = None,
-        mf: float | int | None = None,
+        mj: Optional[Union[float, int]] = None,
+        f: Optional[Union[float, int]] = None,
+        mf: Optional[Union[float, int]] = None,
     ) -> AtomicLevel:
         """
         Supported:
@@ -506,16 +528,13 @@ class AtomAlkali(Atom):
     # --- Reduced matrix elements
     def reduced_matrix_element_fj_factor(
         self,
-        j_initial: float,
-        f_initial: float,
-        j_final: float,
-        f_final: float,
+        initial: AtomicLevel,
+        final: AtomicLevel,
     ) -> float:
+        """Return the angular factor between two hyperfine-resolved levels."""
         return self._get_backend().reduced_matrix_element_fj_factor(
-            j_initial,
-            f_initial,
-            j_final,
-            f_final,
+            initial,
+            final,
         )
 
     def reduced_matrix_element_j_Cm(

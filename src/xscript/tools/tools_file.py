@@ -5,7 +5,7 @@ import json
 from collections.abc import Mapping
 from dataclasses import asdict, is_dataclass
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, Optional, Union
 
 import numpy as np
 
@@ -17,9 +17,9 @@ _SUPPORTED_EXTENSIONS = {".json", ".npz", ".csv"}
 
 def file_save(
     data: Any,
-    path: str | Path,
+    path: Union[str, Path],
     *,
-    extension: FileExtension | str | None = None,
+    extension: Optional[Union[FileExtension, str]] = None,
     overwrite: bool = False,
 ) -> Path:
     """Save data as JSON, NPZ, or CSV.
@@ -74,9 +74,9 @@ def file_save(
 
 
 def file_load(
-    path: str | Path,
+    path: Union[str, Path],
     *,
-    extension: FileExtension | str | None = None,
+    extension: Optional[Union[FileExtension, str]] = None,
 ) -> Any:
     """Load data from a JSON, NPZ, or CSV file.
 
@@ -190,8 +190,8 @@ def file_report(
 def _resolve_save_path(
     *,
     data: Any,
-    path: str | Path,
-    extension: str | None,
+    path: Union[str, Path],
+    extension: Optional[str],
 ) -> tuple[Path, str]:
     file_path = Path(path)
     requested_extension = _normalize_extension(extension)
@@ -219,8 +219,8 @@ def _resolve_save_path(
 
 def _resolve_load_path(
     *,
-    path: str | Path,
-    extension: str | None,
+    path: Union[str, Path],
+    extension: Optional[str],
 ) -> tuple[Path, str]:
     file_path = Path(path)
     requested_extension = _normalize_extension(extension)
@@ -248,7 +248,7 @@ def _resolve_load_path(
     return file_path, path_extension
 
 
-def _normalize_extension(extension: str | None) -> str | None:
+def _normalize_extension(extension: Optional[str]) -> Optional[str]:
     if extension is None:
         return None
 
@@ -449,7 +449,7 @@ def _prepare_csv_columns(data: Any) -> dict[str, np.ndarray]:
         raise ValueError("Cannot save CSV data without columns.")
 
     columns: dict[str, np.ndarray] = {}
-    expected_length: int | None = None
+    expected_length: Optional[int] = None
 
     for name, value in items.items():
         if not isinstance(name, str) or not name:

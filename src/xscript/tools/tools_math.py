@@ -17,87 +17,48 @@ def math_divide(numer, denom):
     np.divide(numer, denom, out=out, where=(denom != 0))
     return out.item() if out.ndim == 0 else out
 
-def math_multiply(x,y):
-    "TODO"
-    pass
+def _check_values(args, kwargs, predicate, requirement):
+    """Share naming, finite-value checks and error messages across validators."""
+    values = [(f"Argument {index}", value) for index, value in enumerate(args)]
+    values.extend(kwargs.items())
+    for name, value in values:
+        array = np.asarray(value)
+        if array.dtype.kind not in "biuf":
+            raise TypeError(f"{name} must contain real numerical values")
+        if not np.all(np.isfinite(array)):
+            raise ValueError(f"{name} must contain only finite values, got {value}")
+        if not np.all(predicate(array)):
+            raise ValueError(f"{name} must contain only {requirement}, got {value}")
 
-# --- 
 
 def math_check_positive(*args, **kwargs):
-    for index, value in enumerate(args):
-        array = np.asarray(value)
+    """Require finite real values greater than zero."""
+    _check_values(args, kwargs, lambda x: x > 0, "positive values")
 
-        if np.any(array <= 0):
-            raise ValueError(
-                f"Argument {index} must contain only positive values, got {value}"
-            )
 
-    for name, value in kwargs.items():
-        array = np.asarray(value)
-
-        if np.any(array <= 0):
-            raise ValueError(
-                f"{name} must contain only positive values, got {value}"
-            )
-        
 def math_check_negative(*args, **kwargs):
-    for index, value in enumerate(args):
-        array = np.asarray(value)
+    """Require finite real values less than zero."""
+    _check_values(args, kwargs, lambda x: x < 0, "negative values")
 
-        if np.any(array >= 0):
-            raise ValueError(
-                f"Argument {index} must contain only negative values, got {value}"
-            )
 
-    for name, value in kwargs.items():
-        array = np.asarray(value)
-
-        if np.any(array >= 0):
-            raise ValueError(
-                f"{name} must contain only negative values, got {value}"
-            )
-        
 def math_check_zero(*args, atol=1e-12, **kwargs):
-    for index, value in enumerate(args):
-        array = np.asarray(value)
+    """Require finite real values within atol of zero, in the input's units."""
+    _check_tolerance(atol)
+    _check_values(args, kwargs, lambda x: np.abs(x) <= atol, "values close to zero")
 
-        if np.any(~np.isclose(array, 0.0, atol=atol)):
-            raise ValueError(
-                f"Argument {index} must contain only values close to zero, got {value}"
-            )
-
-    for name, value in kwargs.items():
-        array = np.asarray(value)
-
-        if np.any(~np.isclose(array, 0.0, atol=atol)):
-            raise ValueError(
-                f"{name} must contain only values close to zero, got {value}"
-            )
 
 def math_check_nonzero(*args, atol=1e-12, **kwargs):
-    for index, value in enumerate(args):
-        array = np.asarray(value)
-
-        if np.any(np.isclose(array, 0.0, atol=atol)):
-            raise ValueError(
-                f"Argument {index} must contain only non-zero values, got {value}"
-            )
-
-    for name, value in kwargs.items():
-        array = np.asarray(value)
-
-        if np.any(np.isclose(array, 0.0, atol=atol)):
-            raise ValueError(
-                f"{name} must contain only non-zero values, got {value}"
-            )
-        
-# --- 
+    """Require finite real values farther than atol from zero."""
+    _check_tolerance(atol)
+    _check_values(args, kwargs, lambda x: np.abs(x) > atol, "non-zero values")
 
 
+def _check_tolerance(atol):
+    if not np.isfinite(atol) or atol < 0:
+        raise ValueError("atol must be finite and non-negative")
 
-# -----------------------
-import numpy as np
 
+# --- Reposting
 
 def report_value(
     *,
@@ -107,6 +68,59 @@ def report_value(
     scale_width: int = 10,
     **values,
 ) -> None:
+
+    """
+    Print labeled values in a clean, readable format.
+
+    Features
+    --------
+    - Automatically formats numbers using powers of 10 (for |exponent| >= 4).
+    - Supports scalars, tuples, and NumPy arrays.
+    - Converts variable names into readable labels (e.g. trap_force -> Trap force).
+    - Preserves the order of the provided arguments.
+
+    Special Keywords
+    ----------------
+    title / title_* : Print a section heading.
+    info / info_*   : Print a highlighted information block.
+    Other strings   : Print directly without formatting.
+
+    The suffix (*) allows multiple titles or info blocks
+    in the same call (e.g. title_1, title_2).
+
+    Value Formats
+    -------------
+    x=1.23              -> Scalar without unit
+    x=(1.23, "N")       -> Scalar with unit
+    x=(1.2, 3.4)        -> Tuple
+    x=((1.2, 3.4), "N") -> Tuple with unit
+    x=np.array([1, 2])  -> NumPy array
+
+    Parameters
+    ----------
+    fmt : str
+        Number format (default: ".6g").
+    label_width : int
+        Width reserved for labels (default: 35).
+    number_width : int
+        Width reserved for numbers (default: 12).
+    scale_width : int
+        Width reserved for scientific notation (default: 10).
+    **values
+        Named values, titles, or information blocks to display.
+
+    Example
+    -------
+    report_value(
+        title="Trap properties",
+        info="Calculated at the trap center",
+        trap_force=((1.2e-6, 3.4e-6), "N"),
+        trap_depth=(2.5e-4, "J"),
+        title_2="Additional results",
+        frequency=(1200, "Hz"),
+    )
+    """
+
 
     last_is_title = False
     for name, item in values.items():
@@ -144,8 +158,14 @@ def report_value(
             print(item)
             continue
 
-        value, unit = item if isinstance(item, tuple) else (item, "")
+
+        value, unit = item if isinstance(item, tuple) and len(item) == 2 and isinstance(item[1], str) else (item, "")
         label = name.replace("_", " ").capitalize()
+
+        if np.ndim(value) > 0:
+            formatted = ", ".join(format(float(v), fmt) for v in value)
+            print(f"● {label:<{label_width}} = ({formatted}) {unit}")
+            continue
 
         if value == 0:
             number = 0.0

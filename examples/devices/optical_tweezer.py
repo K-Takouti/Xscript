@@ -1,10 +1,12 @@
+from xscript.tools import report_value
 from xscript.atoms.species.rb85 import RB85
 from xscript.devices.device_laser import * 
 from xscript.devices.device_optical_tweezer import * 
 
+# --- Atom
 atom =  RB85()
 
-# Circular Gaussian
+# --- Lasers
 laser = DeviceLaserGaussian(
     name="test gaussian",
     wavelength_nm=805.0,
@@ -13,26 +15,6 @@ laser = DeviceLaserGaussian(
     polarization=0,
 )
 
-tweezer = DeviceOpticalTweezer(
-    laser=laser,
-    atom=RB85(),
-)
-
-
-
-
-print("\nGaussian")
-print("U_min [J]:", tweezer.trap_potential_minimum_alkali_j())
-print("omega_r [rad/s]:", tweezer.trap_frequency_radial())
-print("omega_z [rad/s]:", tweezer.trap_frequency_axial())
-print(
-    "force [N]:",
-    tweezer.trap_force_alkali_n(
-        coordinates=(0.2e-6, 0.5e-6),
-    ),
-)
-
-# Elliptical Gaussian
 laser_elliptical = DeviceLaserGaussianElliptical(
     name="test elliptical",
     wavelength_nm=850.0,
@@ -42,23 +24,35 @@ laser_elliptical = DeviceLaserGaussianElliptical(
     polarization=0,
 )
 
+# --- Dipol Traps
+tweezer = DeviceOpticalTweezer(
+    laser=laser,
+    atom=RB85(),
+)
+
 tweezer_elliptical = DeviceOpticalTweezer(
     laser=laser_elliptical,
     atom=RB85(),
 )
 
-print("\nElliptical")
-print("U_min [J]:", tweezer_elliptical.trap_potential_minimum_alkali_j())
-print("omega_x [rad/s]:", tweezer_elliptical.trap_frequency_x())
-print("omega_y [rad/s]:", tweezer_elliptical.trap_frequency_y())
-print("omega_z [rad/s]:", tweezer_elliptical.trap_frequency_axial())
-print(
-    "force [N]:",
-    tweezer_elliptical.trap_force_alkali_n(
-        coordinates=(0.2e-6, 0.3e-6, 0.5e-6),
-    ),
+# --- Reporting
+report_value(
+    title       = "Gaussian",
+    U_min       =   (tweezer.trap_potential_minimum_alkali_j()   , "J"      ),
+    omega_r     =   (tweezer.trap_frequency_radial()             , "rad/s"  ),
+    omega_z     =   (tweezer.trap_frequency_axial(), "rad/s"),
+    force       =   (tweezer.trap_force_alkali_n( coordinates=(0.2e-6, 0.5e-6),) , "N"),
 )
 
+report_value(
+    title   = "Elliptical",
+    U_min   = (tweezer_elliptical.trap_potential_minimum_alkali_j(), "J"),
+    omega_x = (tweezer_elliptical.trap_frequency_x(), "rad/s"),
+    omega_y = (tweezer_elliptical.trap_frequency_y(), "rad/s"),
+    omega_z = (tweezer_elliptical.trap_frequency_axial(), "rad/s"),
+    force   = (tweezer_elliptical.trap_force_alkali_n(
+            coordinates=(0.2e-6, 0.3e-6, 0.5e-6)),"N",),
+)
 
 
 # ============================================================

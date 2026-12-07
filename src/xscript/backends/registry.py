@@ -47,7 +47,7 @@ def create_backend(
     key = (atom_type, backend)
 
     if key not in _backend_factories and backend == BackendName.ARC:
-        from xscript.backends.backend_arc import install_arc_bindings
+        from xscript.backends.arc import install_arc_bindings
 
         install_arc_bindings()
 

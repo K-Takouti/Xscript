@@ -1,10 +1,9 @@
 from typing import Optional
-
 import numpy as np
+from scipy.signal import savgol_filter
 
 from xscript.tools.tools_extract import extract_peak, extract_baseline_mask
 
-from scipy.signal import savgol_filter
 
 
 ################################################### ###################################################
@@ -28,15 +27,20 @@ def _signal_validate_xy(
     if x.size < 2:
         raise ValueError("x and y must contain at least two values")
 
+    if not np.all(np.isfinite(x)) or not np.all(np.isfinite(y)):
+        raise ValueError("x and y must contain only finite values")
+
     spacing = np.diff(x)
 
-    if np.any(spacing <= 0):
+    if not np.all(np.isfinite(spacing)) or np.any(spacing <= 0):
         raise ValueError("x must be strictly increasing")
 
-    if not np.allclose(spacing, spacing[0]):
+    # Compare relative intervals; a fixed tolerance would admit nanosecond jitter.
+    sample_spacing = float(np.mean(spacing))
+    if not np.allclose(spacing, sample_spacing, rtol=1e-5, atol=0.0):
         raise ValueError("x must be evenly spaced")
 
-    return x, y, spacing[0]
+    return x, y, sample_spacing
 
 
 ################################################### ###################################################

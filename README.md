@@ -12,7 +12,7 @@ Xscript is a Python toolkit that simplifies writing physics scripts.
 
 Xscript requires Python 3.9 or newer and Git.
 
-ARC is optional. The ARC backend requires Python 3.10 or newer.
+ARC is optional. The configured ARC backend dependency requires Python 3.10 or newer.
 
 ### Standard installation
 
@@ -34,7 +34,78 @@ To include the ARC backend:
 python -m pip install "xscript[arc] @ git+https://github.com/TU-Darmstadt-APQ/Xscript.git"
 ```
 
-The ARC backend requires Python 3.10 or newer.
+### Installation with QuTiP
+
+QuTiP is optional and is installed separately from ARC:
+
+```bash
+python -m pip install "xscript[qutip] @ git+https://github.com/TU-Darmstadt-APQ/Xscript.git"
+```
+
+For a local checkout, use `python -m pip install -e ".[qutip]"`.
+
+### Optional PyQt6 desktop controls
+
+For a local checkout, install the GUI and the optional QuTiP backend for quantum runs:
+
+```bash
+python -m pip install -e ".[gui,qutip]"
+python -m xscript.gui
+```
+
+The installed launcher is also available as `xscript-gui`. Use the same Python
+environment for installation and launching. `gui` adds PyQt6 as an optional
+dependency; numerical scripts do not import or require Qt.
+
+The workbench generates independent tabs from supplied model objects. Its initial
+catalog contains a two-level system, a harmonic trap, an optical tweezer, a
+laser-driven atom, and Ramsey pulses. Nested atoms, lasers, and pulses become groups automatically. Classical calculations work with the `gui`
+extra alone; quantum calculations also need `qutip`, and the laser-driven atom
+needs `arc` for its estimates (`pip install -e ".[gui,qutip,arc]"`).
+
+- **Run** executes the selected model's registered calculation in the existing process worker.
+- **Cancel** requests cancellation at the next observation checkpoint. Returned
+  partial results remain available to plot.
+- **Plot** opens a separate figure using the existing `plot_line` and `plot_show`
+  tools. The controls window contains no embedded Matplotlib canvas; plotting is
+  loaded only when requested.
+- **Run details** shows the completed run's physical inputs, units, and numerical settings.
+
+Editing parameters invalidates only that tab's result. Inputs use native model
+units and scientific notation, preserving very small values such as atomic masses.
+Each run rebuilds a validated snapshot through the existing constructors and
+records its inputs and object types with provenance. Original objects are not mutated.
+Edit physical values directly on the model. In the Ramsey tab, pulse amplitudes,
+durations and phases belong to the model; settings control numerical sampling.
+Scripts and GUI runs share the recipes in `xscript.physics.experiments`.
+See the [experimental workflow guide](docs/experimental-workflows.md).
+Progress and errors appear in the window. Closing during a run cancels it and waits
+asynchronously for worker shutdown; other windows remain responsive.
+
+The desktop code lives in [src/xscript/gui](src/xscript/gui): `binding.py` inspects
+dataclasses without Qt; `forms.py` generates editors, nested groups and change
+signals; `app.py` manages tabs and results; `controller.py` manages jobs; and
+`recipes.py` connects the supplied examples to Xscript. See the
+[architecture guide](docs/architecture.md#desktop-gui-boundary) for the binding contract.
+
+Any initialized dataclass model can be displayed without writing widget code:
+
+```python
+from xscript.gui.app import run
+from xscript.gui.binding import ModelDefinition
+from xscript.physics.models import OpticalAttenuation
+
+if __name__ == "__main__":
+    run([ModelDefinition("Attenuator", OpticalAttenuation(power_transmission=0.8))])
+```
+
+This example is an editor. To enable Run, supply `settings=...` and an importable
+`runner(job, snapshot)` that returns `RunView`. The object structure determines
+the controls, not which physical calculation or solver to run. Field metadata may
+optionally supply `label`, `unit`, and `description`; no Qt annotations are needed.
+Public declared constants are read-only, and private caches/properties are not
+evaluated. Fixed-length sequences of dataclasses generate nested groups, including
+callable pulse dataclasses. Arrays and ordinary function callbacks remain read-only.
 
 ### Development installation
 
@@ -52,8 +123,6 @@ To also install the ARC backend:
 ```bash
 python -m pip install -e ".[dev,arc]"
 ```
-
-The ARC backend requires Python 3.10 or newer.
 
 ### Examples
 
@@ -107,8 +176,8 @@ trap_depth_mk = [1.2, 1.0, 0.8]
 plot_line(
     wavelength_nm,
     trap_depth_mk,
-    xlabel="Wavelength (nm)",
-    ylabel="Trap depth (mK)",
+    x_label="Wavelength (nm)",
+    y_label="Trap depth (mK)",
 )
 
 plot_show()
@@ -138,6 +207,20 @@ Then start typing a prefix and let your editor suggest the available functions:
 - `scan_`: Run parameter scans with minimal setup.
 
 Each function name describes what it does, making the available tools easy to discover through autocomplete.
+
+### Fit a baseline and estimate residual noise
+
+The [signal example](examples/tools/signals.py) connects the existing tools into
+one workflow: exclude known peak regions with `extract_baseline_mask`, choose a
+baseline model, fit only those background samples with `fit_model`, evaluate the
+baseline on the full axis, and apply `signal_noise_mad(residuals, mask=mask)`.
+`FitResult.residuals` provides the background-only fit residuals for inspection.
+The example uses a linear drift with synthetic noise; choosing the baseline model
+and exclusion widths for a real experiment remains an explicit analysis choice.
+
+```bash
+python examples/tools/signals.py
+```
 
 ### Atoms described by their physics
 
@@ -327,6 +410,405 @@ The simulation loop, state updates, data recording, stopping logic, and particle
 
 Velocity-Verlet is the first implementation built on top of the simulation core, with the framework designed so additional numerical methods and simulation types can be added without changing the way simulations are composed.
 
+For a reusable classical model, use a ready-made adapter:
+
+```python
+from xscript.physics.models import HarmonicTrap, harmonic_trap_verlet
+
+trap = HarmonicTrap(mass_kg=1.40999344065e-25, omega_rad_s=2 * np.pi * 1e3)
+model = trap.adapt(harmonic_trap_verlet)
+result = verlet_run_sim(
+    config,
+    model,
+    position_fn=get_init_position,
+    velocity_fn=get_init_velocity,
+)
+```
+
+`HarmonicTrap` describes one-dimensional classical motion. Its physical equations,
+conversion function and ready-made adapter live together in
+[harmonic_trap.py](src/xscript/physics/models/harmonic_trap.py). The
+[complete example](examples/simulations/verlet/harmonic_trap.py) chooses initial
+conditions and records an additional energy quantity at run time.
+
+Existing `VerletModel(position_fn=..., velocity_fn=..., ...)` scripts still work.
+Run-time initializers override model initializers when supplied; both initializers
+must be available before running. Run-time `quantities`, `actions`, and
+`stop_conditions` extend their model counterparts, with model entries first.
+Position, velocity and escape status are still recorded automatically.
+
+For large runs, choose the built-in histories with `record=["position"]`, or
+use `record=()` to keep only custom quantities and the final state. A history
+property such as `result.hist_velocity` is available only when selected.
+
+The default `VerletConfig(method="velocity_verlet", ...)` is for accelerations
+that depend on position and time. For damping or other velocity-dependent forces,
+choose `method="midpoint"`, an explicit second-order method for position and
+velocity. Acceleration callbacks must be deterministic and read-only. Apply
+discrete random kicks through `actions`; these integrators are not stochastic
+differential-equation solvers. The damped oscillator example uses this separation.
+
+### Run QuTiP with the simulation framework
+
+`xscript.simulations.implementations.qutip` connects QuTiP evolution to the existing
+`SimulationRunner`. The backend's `QutipModel` holds a Hamiltonian, optional
+collapse operators (`c_ops`), and optional named states and observables. Choose
+the initial state, recorded quantities, and stopping conditions when running it:
+
+```python
+result = qutip_run_sim(
+    config,
+    model,
+    initial_state=model.states["ground"],
+    record=["population_g", "population_e"],
+    stop_conditions=[reached_population],
+)
+```
+
+The named state above is supplied by the example's builder. An arbitrary native
+ket or density matrix can also be passed as `initial_state`. Hamiltonians, states,
+and observables remain native QuTiP objects, available for direct library use.
+
+The QuTiP backend constructs a fresh solver for each run. Set `solver` on
+`QutipConfig` to `"auto"` (default), `"sesolve"`, or `"mesolve"`, and supply native
+numerical options through `solver_options`. Auto selection uses `MESolver` for
+collapse operators, a density-matrix initial state, or a Liouvillian; otherwise
+it uses `SESolver`. Explicit `"sesolve"` rejects collapse operators and
+density-matrix initial states.
+
+For advanced use, pass a native solver with
+`qutip_run_sim(config, model, initial_state=state, solver=my_solver)`. Its Hamiltonian, collapse
+operators, and options take precedence over the model/configuration settings;
+the initial state, quantities, and stopping conditions still come from the run call.
+Density-matrix initial states require a native `MESolver`; supplying an `SESolver`
+for them raises an error.
+
+`QutipConfig` extends `SimulationConfig` with `dt_s` and `start_time_s`.
+These define observation checkpoints in seconds; QuTiP chooses its own internal
+integration steps. Supply Hamiltonians as H/hbar in rad/s. Stopping conditions
+run at every checkpoint, while `save_every` controls recording. The initial and
+final checkpoints are always recorded. An explicit `recording=RecordingPolicy(...)`
+replaces the periodic `save_every` selection, as described below.
+
+QuTiP quantity and stopping callbacks receive `(run_state, time_s)`; the native state
+is `run_state.physical_state`. Callbacks must be read-only. State-changing actions
+are not supported yet. Use a separate native solver for each concurrent run.
+`model.expectation(name, run_state.physical_state, time_s=time_s)` evaluates a
+named observable, for example inside a stopping condition. To record available
+observables, pass their names through `record` (a single name or a sequence).
+Their expectations appear under those names in `result.quantity_history`.
+Time-dependent observables are evaluated at each checkpoint's time.
+
+`quantities=[qutip_quantity(...)]` remains available for custom calculations and
+can be combined with `record`. All quantity names must be distinct. Unknown
+observable names and duplicate names are rejected before solver construction.
+The default `record=()` records no named observables implicitly.
+
+`TwoLevelSystem` also accepts `decay_rate_s` and `dephasing_rate_s`, both in **1/s**.
+Decay transfers population from the excited state to the ground state; dephasing
+is the additional decay rate of coherence. With no drive, coherence decays at
+`decay_rate_s / 2 + dephasing_rate_s`. Both default to zero and must be finite and
+nonnegative. The model builder supplies native collapse operators, so QuTiP's
+existing `MESolver` handles the evolution. These parameters are also accepted by
+`TwoLevelSystem.from_field(...)`.
+
+See the [two-level example](examples/simulations/qutip/two_level_system.py) for
+decay/dephasing, population recording, logarithmic and quantity-change saves,
+and an early stopping condition using a named callback.
+Run it from a local checkout with:
+
+```bash
+python examples/simulations/qutip/two_level_system.py
+```
+
+### Choose when to record
+
+Both run functions accept the same `RecordingPolicy` from `xscript.simulations`.
+`record` and `quantities` choose **what** to store; `recording` chooses **when**.
+Omitting `recording` preserves `config.save_every`. An explicit policy replaces
+that setting, and any of its criteria can request a save:
+
+```python
+from xscript.simulations import RecordingPolicy
+
+periodic = RecordingPolicy(every=10)
+explicit = RecordingPolicy(steps=[1, 5, 20, 100])
+changing = RecordingPolicy(quantity="population_e", change=0.025)
+logarithmic = RecordingPolicy.at_times(
+    config.start_time_s + np.geomspace(config.dt_s, config.num_steps * config.dt_s, 100),
+    dt_s=config.dt_s,
+    start_time_s=config.start_time_s,
+)
+result = qutip_run_sim(
+    config, model, initial_state=model.states["ground"],
+    record=["population_e"], recording=changing,
+)
+```
+
+Requested times round up to the first available checkpoint, with coincident
+checkpoints merged. For Verlet, pass `dt_s=config.dt` and leave `start_time_s=0`.
+Use the returned `hist_time` for actual saved times. Out-of-run steps are rejected.
+This changes recording only; it does not change the integration step or detect
+events between checkpoints.
+
+`RecordingPolicy(every=10, condition=near_encounter)` saves every tenth step and
+every checkpoint where `near_encounter(state, context)` returns one Boolean.
+The shared policy callback receives a `SimulationContext`, whose `step_number`
+and `config` describe the checkpoint. It must not mutate the state. A condition
+is checked after step actions and is independent of stopping. A condition that
+stays true keeps recording; detect a crossing in the callback if only one event
+frame is wanted. See the [harmonic-trap example](examples/simulations/verlet/harmonic_trap.py).
+
+For `quantity`/`change`, use a selected observable, built-in history name, or
+custom quantity (including `record=False`). A save occurs when any component
+differs from the last saved value by at least the positive absolute threshold,
+in the quantity's units. Every save resets that reference. Criteria can be
+combined, and policies can be reused across runs. `RecordingPolicy()` records
+only the endpoints. Initial and final checkpoints are always retained, including
+on early stopping and cancellation.
+
+### Progress, cancellation, and background execution
+
+Both `qutip_run_sim` and `verlet_run_sim` accept `on_progress`, `should_cancel`,
+and `progress_interval_s` (default 0.1 wall-clock seconds). Direct calls remain
+synchronous. For example, with the two-level model above:
+
+```python
+from threading import Event
+from xscript.simulations import SimulationProgress
+
+cancel_event = Event()  # Another thread or UI can call cancel_event.set().
+
+def show_progress(progress: SimulationProgress) -> None:
+    print(progress.steps_completed, progress.total_steps, progress.finish_reason)
+
+result = qutip_run_sim(
+    config, model,
+    initial_state=model.states["ground"],
+    record=["population_e"],
+    on_progress=show_progress,
+    should_cancel=cancel_event.is_set,
+)
+print(result.finish_reason)
+```
+
+Finish reasons are `completed` (step limit or natural completion), `stopped`
+(a user condition), and `cancelled`. Cancellation retains the final complete
+checkpoint, even if `save_every` would normally skip it. It cannot interrupt a
+native solver call already in progress. Progress starts at zero and ends with a
+finish reason; an immediately finished run emits one terminal update. Callbacks
+run in the execution thread/process and must not mutate simulation state.
+
+`xscript.execution.ProcessWorker` supports ordinary functions as well as simulations:
+
+```python
+from xscript.execution import ProcessWorker
+
+if __name__ == "__main__":
+    with ProcessWorker() as worker:
+        job = worker.submit(pow, 2, 10)
+        print(job.result())
+```
+
+For cooperative work, use `worker.submit(calculate, inputs, with_context=True)`;
+the importable `calculate` function receives `(job_context, inputs)`. Construct
+models, adapters, solvers, and local callbacks inside that function. Connect
+`job_context.report_progress` and `job_context.cancel_requested` to the simulation
+callbacks. Other calculations can call `job_context.raise_if_cancelled()` between
+chunks of work. Submitted inputs and returned results must be serializable.
+
+For a parameter scan, `scan_2d(config, worker=worker, batch_size=32, max_pending=4)`
+uses that same worker, with at most four batches submitted at once. The scan
+function must be importable. `on_progress(completed, total)` runs in the caller;
+`should_cancel()` raises `JobCancelled` when requested. A running batch may finish,
+so reduce `batch_size` for slow points. Omitting `worker` keeps the scan sequential.
+`worker.map(function, inputs, max_pending=4)` offers bounded, ordered execution
+for other calculations. Close its iterator if stopping consumption early.
+
+The parent can poll `job.status`, `job.done()`, and `job.latest_progress()`, request
+`job.cancel()`, and retrieve results or errors with `job.result()` and
+`job.exception()`. Progress retains only the newest update. The job reports
+`completed` when its function returns, including partial simulation results;
+inspect the result's `finish_reason` for simulation cancellation. Queued cancellation
+or `JobCancelled` produces job status `cancelled`; calculation/serialization errors
+produce `failed` and are re-raised by `result()`.
+
+Workers use a local `spawn` context and require a main guard. Shutdown waits for
+active work; `worker.shutdown(cancel=True)` requests cooperative cancellation first.
+The optional PyQt6 GUI uses a coordinator thread for worker startup, job polling
+and shutdown. Qt signals deliver updates to the main thread, which owns widgets
+and plotting. `execution` remains independent of PyQt.
+
+See [background_simulation.py](examples/execution/background_simulation.py):
+
+```bash
+python examples/execution/background_simulation.py --cancel-at-step 1000 --output trap_run.npz
+```
+
+### Record physical inputs and save a run
+
+Supply `provenance=RunProvenance(...)` to either run function. Each `RunParameter`
+stores the value actually used, its unit, and its source (`manual`, `measurement`,
+`ARC`, `derived`, or a specific description). For example:
+
+```python
+from xscript.simulations import RunParameter, RunProvenance, save_run, load_run
+
+provenance = RunProvenance(
+    model="TwoLevelSystem",
+    recipe="my_experiment.py, revision abc123",
+    parameters={
+        "rabi_rad_s": RunParameter(system.rabi_rad_s, "rad/s", "manual"),
+        "detuning_rad_s": RunParameter(system.detuning_rad_s, "rad/s", "manual"),
+    },
+)
+result = qutip_run_sim(
+    config, model, initial_state=model.states["ground"],
+    record=["population_e"], provenance=provenance,
+)
+path = save_run(result, "results/run.npz")
+archive = load_run(path)
+print(archive.metadata["provenance"], archive.finish_reason)
+```
+
+The runner snapshots configuration, initial preparation, actual backend settings,
+callback references, UTC creation time, and installed versions into `result.metadata`.
+Physical parameters require explicit provenance; Xscript cannot recover them from
+arbitrary callbacks or Hamiltonians. A provenance seed documents the caller's RNG seed;
+it does not alter global random state. The background example demonstrates seeded
+initial preparation.
+
+The [laser-driven example](examples/simulations/qutip/laser_driven_atom.py) provides
+`run_example()`, backed by `xscript.physics.experiments`. Its `LaserDrivenAtom`
+composition builds a `TwoLevelSystem` from the selected transition, laser field
+and attenuation. The run recipe adapts that model and records its calculated
+parameters and physical inputs. Decay and dephasing are zero in this coherent
+example. For chosen Rabi/detuning or dissipative rates, construct a
+`TwoLevelSystem` directly. The [workflow guide](docs/experimental-workflows.md)
+describes this small experiment-building interface.
+
+Archives contain histories and JSON metadata, preserve complex numerical data,
+and load with pickling disabled. Existing files are preserved unless
+`overwrite=True` is supplied. `load_run` returns `SimulationArchive`, without a
+native solver or final-state object. Preparation arrays use NPZ storage and are
+restored as arrays; complex metadata scalars use explicit JSON type tags.
+Python callables and custom classes are recorded as
+references, not executable recipes: these archives support auditing/comparison,
+not automatic replay of arbitrary scripts. Keep the referenced script/revision.
+
+Known recording schedules use preallocated buffers. Event/change schedules grow
+geometrically as needed, up to one frame per checkpoint. Finished RAM histories
+are trimmed in place, avoiding a second full copy at completion.
+Both run functions accept `recording_directory="results/run-001"` to write
+memory-mapped NPY histories into a new directory. Recorded quantities must keep
+a constant shape; stable numerical dtypes avoid reallocations. The directory must
+not already exist. Its `checkpoints.json` maps quantity names to files and records
+the number of valid frames; unused preallocated rows are not observations. Only
+the saved prefix is exposed in the returned result. This directory stores working
+histories; use `save_run` for the portable archive with times and provenance.
+The selected policy, resolved step schedule and callback references are captured
+in `metadata["recording"]`.
+
+QuTiP preparation metadata preserves sparse states as a mapping with `format="csr"`,
+`shape`, `data`, `indices`, and `indptr`, rather than allocating a dense matrix.
+Dense states remain arrays. Pass `capture_initial_state=False` to omit state data
+while retaining dimensions and type; metadata then marks `captured=False`.
+For large background runs, save inside the worker and return the archive path to
+avoid serializing the entire result back to the parent process.
+
+### Drive a two-level system with pulses
+
+`TwoLevelSystem.rabi_rad_s` accepts either a complex constant or a deterministic
+callable `(time_s) -> complex`. The existing adapter constructs a native QuTiP
+`QobjEvo` for a time-dependent drive and conjugates the reverse coupling.
+
+`xscript.physics.pulses` provides physical `SquarePulse` and `PulseSequence`
+definitions in seconds and rad/s. The [Ramsey example](examples/simulations/qutip/ramsey.py)
+uses `PulseSequence.ramsey(...)` for two nominal resonant pi/2 pulses separated by
+free evolution, with adjustable second-pulse phase. Detuning acts during both
+pulses and the dark interval; decay and dephasing are optional model parameters.
+The shared recipe sets QuTiP's `max_step` from the shortest pulse duration.
+
+`xscript.physics.experiments.run_pulse_experiment(system, ...)` runs these
+physical pulses directly and records the model inputs. Hardware conversion is
+[deferred](docs/TODO.md).
+
+```bash
+python examples/simulations/qutip/ramsey.py --scan --output ramsey_run.npz
+```
+
+`--scan` plots Ramsey interference versus the second pulse's phase. `--output`
+saves the single-sequence trace and its provenance; it does not save the phase scan.
+
+### Organize physical models with adapters
+
+Subclass `PhysicalModel` in your own code and choose the fields your system needs.
+The base class supplies `model.adapt(adapter)`; it prescribes no physical
+parameters, number of levels, or mathematical approximations.
+
+`ModelAdapter` defines the conversion interface. `xscript.backends.qutip` provides
+`QutipAdapter`, which accepts a named builder function returning a `QutipModel`.
+The builder defines the mathematical translation into a Hamiltonian, optional
+collapse operators, and available states and observables. It does not choose
+which state to prepare, what to record, or when to stop a run.
+
+The physical model and its conversion live together:
+
+- [two_level.py](src/xscript/physics/models/two_level.py): the reusable
+  `TwoLevelSystem(PhysicalModel)`, its `build_two_level_model` conversion, and the
+  ready-made `two_level_qutip` adapter.
+  QuTiP is loaded only when that conversion is called.
+- [two_level_system.py](examples/simulations/qutip/two_level_system.py): parameters,
+  preparation, recording, stopping conditions, and plotting.
+
+The run script assembles them like this:
+
+```python
+from xscript.physics.models import TwoLevelSystem, two_level_qutip
+
+system = TwoLevelSystem(
+    rabi_rad_s=2 * np.pi * 1e6,
+    detuning_rad_s=2 * np.pi * 0.5e6,
+)
+model = system.adapt(two_level_qutip)
+result = qutip_run_sim(
+    config,
+    model,
+    initial_state=model.states["ground"],
+    record=["population_g", "population_e"],
+)
+```
+
+Each model owns its mathematics and optional library-specific conversions in one
+module. Adding a model does not require modifying the generic QuTiP backend or
+registering the model there. Other models can use the same `QutipAdapter` class.
+A builder can be reused by models sharing its input contract; a new mathematical
+representation requires a suitable builder alongside that model. Changing
+parameter values does not require a new adapter. Changing physical parameters
+requires adapting again; changing run choices does not require editing the builder.
+The supplied adapters are stateless and reusable across runs. For custom
+translations, `QutipAdapter(build_model=your_builder)` and
+`VerletAdapter(build_model=your_builder)` remain available.
+
+For connecting models, see
+[laser_driven_atom.py](examples/simulations/qutip/laser_driven_atom.py): an existing
+laser supplies a field, `OpticalAttenuation` transforms it, and the two-level model
+uses the transmitted field and an atomic dipole matrix element to calculate its
+Rabi frequency. It reuses the same ready-made QuTiP adapter as the manual example.
+This script requires both the `arc` and `qutip` extras:
+
+```bash
+python examples/simulations/qutip/laser_driven_atom.py
+```
+
+This example deliberately omits spontaneous emission, motion, and other levels.
+Models communicate through explicit physical values with specified units; they
+do not need adapters between each other for ordinary calculations.
+
+You can still construct `QutipModel` directly from native objects without a
+physical model or adapter. Its `initial_state`, `quantities`, and `stop_conditions`
+arguments from the earlier interface have moved to `qutip_run_sim`.
+
 
 ---
 
@@ -335,18 +817,65 @@ Velocity-Verlet is the first implementation built on top of the simulation core,
 - `xscript.convert`: Unit conversion functions.
 - `xscript.constants`: Physical and mathematical constants.
 - `xscript.atoms`: Atomic species, levels, transitions, and matrix elements.
-- `xscript.backends`: Backend interfaces, registration, and implementations (dev mode).
+- `xscript.backends`: External-library integrations, grouped under `arc` and `qutip`.
 - `xscript.devices`: Lasers, optical tweezers, and laboratory devices.
-- `xscript.simulations`: Simulation framework and numerical integration tools for physical systems.
+- `xscript.physics`: Physical-model and adapter base classes; reusable models in `physics.models`.
+- `xscript.physics.pulses`: Physical pulse envelopes, independent of hardware calibration.
+- `xscript.physics.experiments`: Physical experiment compositions and shared run recipes.
+- `xscript.simulations`: Public simulation API, shared run control in `core.py`, and storage in `recording.py`.
+- `xscript.simulations.implementations`: Concrete simulations, grouped into `qutip.py` and `verlet.py`.
+- `xscript.execution`: Process jobs, progress delivery, and cooperative cancellation.
+- `xscript.gui`: Optional PyQt6 application, generated controls, and frontend bindings.
 - `xscript.tools`: Plotting, fitting, analysis, validation, and mathematical helpers.
+
+Public imports from `xscript.simulations`, including `VerletConfig` and
+`verlet_run_sim`, remain unchanged. Earlier module paths (`simulations.verlet`,
+`simulations.qutip`, `simulations.base_simulation`, and `simulations.records`)
+remain compatibility aliases. New implementation-specific imports use
+`xscript.simulations.implementations.verlet` or `.qutip`.
 
 ## Backend architecture
 
-Atomic models define the user-facing interface. Backend implementations provide the underlying atomic data and calculations.
+`backends/arc` implements atomic-property calculations. Its existing registry
+continues to select implementations for atomic species; it does not select
+simulation solvers. The old `backends.backend_arc` import remains an alias.
 
-The backend registry connects each atomic species to a compatible implementation. ARC is the current backend for supported rubidium isotopes.
+`backends/qutip/adapters.py` supplies the generic conversion interface and native
+input container; each physical model owns its conversion function.
+`backends/qutip/solver.py` creates and drives native QuTiP solvers; QuTiP performs
+the numerical integration. Neither module depends on simulation runners or
+specific physical model classes.
 
-Additional backends can be added by implementing the backend protocol and registering a factory for the relevant atomic species.
+`simulations/implementations/qutip.py` connects that backend to the shared simulation runner.
+It owns checkpoint scheduling, runtime state, recorded quantities, and stopping
+rules. Import `QutipAdapter` from `xscript.backends.qutip`; it is no longer
+re-exported by `xscript.simulations`. `QutipModel` remains available from both
+locations as the input type accepted by the runner.
+
+`VerletAdapter` lives in `xscript.simulations.implementations.verlet`, alongside Xscript's own
+integrator. It translates physical models into `VerletModel`; no external Verlet
+library or new backend is introduced. Its model-specific builders remain with
+their physical models, just like the QuTiP builders.
+
+See [the architecture guide](docs/architecture.md) for the responsibilities and
+how to add a model without introducing another adapter class.
+
+## Measured scalability
+
+The [profiling report](docs/profiling.md) compares classical particle histories
+and quantum density-matrix histories in RAM and on disk, along with observable-only
+recording, archive export, and actual worker result transfer. It records repeated
+timings and sampled resident memory before proposing further performance changes.
+Reproduce the workloads with:
+
+```bash
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+python examples/execution/profile_simulations.py --output results/profile.json --directory .
+```
+
+This Linux example needs QuTiP and writes temporary histories under `--directory`.
+Choose a disk directory when measuring disk recording. It is a profiling tool,
+not an automated test or a universal performance guarantee.
 
 ## Units
 

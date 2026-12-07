@@ -253,184 +253,56 @@ class DeviceOpticalTweezer:
 
     # ------------------------------------------------------ Harmonic approximation
 
-    def trap_frequency_radial(
-        self,
-        *,
-        g_f: Optional[float] = None,
-        m_f: Optional[float] = None,
+    def _trap_frequency(
+        self, curvature_m_inv2: float, *, g_f: Optional[float], m_f: Optional[float]
     ) -> float:
-        """Return radial angular trap frequency in rad/s.
+        """Use the potential curvature per unit depth for one principal axis."""
+        minimum_j = self.trap_potential_minimum_alkali_j(g_f=g_f, m_f=m_f)
+        math_check_negative(trap_minimum_j=minimum_j)
+        return sqrt(abs(minimum_j) * curvature_m_inv2 / self.atom.mass_kg)
 
-        Supported laser:
-            DeviceLaserGaussian
-        """
+    def _transverse_frequency(self, laser_type, waist_name, *, g_f, m_f) -> float:
+        if not isinstance(self.laser, laser_type):
+            raise TypeError(f"This trap frequency requires {laser_type.__name__}")
+        waist_m = getattr(self.laser, waist_name)
+        return self._trap_frequency(4.0 / waist_m**2, g_f=g_f, m_f=m_f)
 
-        if not isinstance(
-            self.laser,
-            DeviceLaserGaussian,
-        ):
-            raise TypeError(
-                "trap_frequency_radial requires "
-                "DeviceLaserGaussian"
-            )
-
-        trap_minimum_j = (
-            self.trap_potential_minimum_alkali_j(
-                g_f=g_f,
-                m_f=m_f,
-            )
-        )
-
-        math_check_negative(
-            trap_minimum_j
-        )
-
-        return sqrt(
-            4.0
-            * abs(trap_minimum_j)
-            / (
-                self.atom.mass_kg
-                * self.laser.waist_m**2
-            )
+    def trap_frequency_radial(
+        self, *, g_f: Optional[float] = None, m_f: Optional[float] = None
+    ) -> float:
+        """Return radial angular frequency in rad/s for a circular Gaussian."""
+        return self._transverse_frequency(
+            DeviceLaserGaussian, "waist_m", g_f=g_f, m_f=m_f
         )
 
     def trap_frequency_x(
-        self,
-        *,
-        g_f: Optional[float] = None,
-        m_f: Optional[float] = None,
+        self, *, g_f: Optional[float] = None, m_f: Optional[float] = None
     ) -> float:
-        """Return x angular trap frequency in rad/s.
-
-        Supported laser:
-            DeviceLaserGaussianElliptical
-        """
-
-        if not isinstance(
-            self.laser,
-            DeviceLaserGaussianElliptical,
-        ):
-            raise TypeError(
-                "trap_frequency_x requires "
-                "DeviceLaserGaussianElliptical"
-            )
-
-        trap_minimum_j = (
-            self.trap_potential_minimum_alkali_j(
-                g_f=g_f,
-                m_f=m_f,
-            )
-        )
-
-        math_check_negative(
-            trap_minimum_j
-        )
-
-        return sqrt(
-            4.0
-            * abs(trap_minimum_j)
-            / (
-                self.atom.mass_kg
-                * self.laser.waist_x_m**2
-            )
+        """Return x angular frequency in rad/s for an elliptical Gaussian."""
+        return self._transverse_frequency(
+            DeviceLaserGaussianElliptical, "waist_x_m", g_f=g_f, m_f=m_f
         )
 
     def trap_frequency_y(
-        self,
-        *,
-        g_f: Optional[float] = None,
-        m_f: Optional[float] = None,
+        self, *, g_f: Optional[float] = None, m_f: Optional[float] = None
     ) -> float:
-        """Return y angular trap frequency in rad/s.
-
-        Supported laser:
-            DeviceLaserGaussianElliptical
-        """
-
-        if not isinstance(
-            self.laser,
-            DeviceLaserGaussianElliptical,
-        ):
-            raise TypeError(
-                "trap_frequency_y requires "
-                "DeviceLaserGaussianElliptical"
-            )
-
-        trap_minimum_j = (
-            self.trap_potential_minimum_alkali_j(
-                g_f=g_f,
-                m_f=m_f,
-            )
-        )
-
-        math_check_negative(
-            trap_minimum_j
-        )
-
-        return sqrt(
-            4.0
-            * abs(trap_minimum_j)
-            / (
-                self.atom.mass_kg
-                * self.laser.waist_y_m**2
-            )
+        """Return y angular frequency in rad/s for an elliptical Gaussian."""
+        return self._transverse_frequency(
+            DeviceLaserGaussianElliptical, "waist_y_m", g_f=g_f, m_f=m_f
         )
 
     def trap_frequency_axial(
-        self,
-        *,
-        g_f: Optional[float] = None,
-        m_f: Optional[float] = None,
+        self, *, g_f: Optional[float] = None, m_f: Optional[float] = None
     ) -> float:
-        """Return axial angular trap frequency in rad/s.
-
-        Supported lasers:
-            DeviceLaserGaussian
-            DeviceLaserGaussianElliptical
-        """
-
-        trap_minimum_j = (
-            self.trap_potential_minimum_alkali_j(
-                g_f=g_f,
-                m_f=m_f,
+        """Return axial angular frequency in rad/s for either Gaussian profile."""
+        if isinstance(self.laser, DeviceLaserGaussian):
+            curvature = 2.0 / self.laser.rayleigh_range_m**2
+        else:
+            curvature = (
+                1.0 / self.laser.rayleigh_range_x_m**2
+                + 1.0 / self.laser.rayleigh_range_y_m**2
             )
-        )
-
-        math_check_negative(
-            trap_minimum_j
-        )
-
-        if isinstance(
-            self.laser,
-            DeviceLaserGaussian,
-        ):
-            return sqrt(
-                2.0
-                * abs(trap_minimum_j)
-                / (
-                    self.atom.mass_kg
-                    * self.laser.rayleigh_range_m**2
-                )
-            )
-
-        if isinstance(
-            self.laser,
-            DeviceLaserGaussianElliptical,
-        ):
-            return sqrt(
-                abs(trap_minimum_j)
-                / self.atom.mass_kg
-                * (
-                    1.0
-                    / self.laser.rayleigh_range_x_m**2
-                    + 1.0
-                    / self.laser.rayleigh_range_y_m**2
-                )
-            )
-
-        raise TypeError(
-            "Unsupported laser type"
-        )
+        return self._trap_frequency(curvature, g_f=g_f, m_f=m_f)
 
 
     # ------------------------------------------------------ Hyperfine-resolved AC Stark shift
