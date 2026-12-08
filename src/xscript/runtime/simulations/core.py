@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from numbers import Integral
 from pathlib import Path
 from time import monotonic
-from typing import Callable, Iterator, Literal, Optional, Protocol, Sequence, Union
+from typing import Callable, Generic, Iterator, Literal, Optional, Protocol, Sequence, TypeVar, Union
 
 import numpy as np
 
@@ -302,6 +302,27 @@ class SimulationOutcome:
         yield self.steps_completed
 
 
+StateT = TypeVar("StateT", bound=SimulationState)
+
+
+@dataclass
+class SimulationResult(Generic[StateT]):
+    """Common public result for a simulation family, compatible with save_run.
+
+    The family supplies physical checkpoint times and its final runtime state.
+    Histories contain only requested numerical quantities; they are not restart
+    files. A family may subclass this to provide convenient named properties.
+    """
+
+    step_history: np.ndarray
+    hist_time: np.ndarray
+    quantity_history: dict[str, np.ndarray]
+    final_state: StateT
+    steps_completed: int
+    finish_reason: SimulationFinishReason = "completed"
+    metadata: dict = field(default_factory=dict)
+
+
 @dataclass
 class SimulationRunner:
     """Generic iterative simulation loop."""
@@ -314,6 +335,10 @@ class SimulationRunner:
     recording: Optional[RecordingPolicy] = None
 
     def _validate_quantities(self) -> None:
+        if any(not isinstance(item, SimulationQuantity) for item in self.quantities):
+            raise TypeError("quantities must contain SimulationQuantity objects")
+        if any(not callable(item.function) for item in self.quantities):
+            raise TypeError("quantity functions must be callable")
         names = [item.name for item in self.quantities]
 
         if any(not isinstance(name, str) or not name for name in names):
@@ -413,6 +438,16 @@ class SimulationRunner:
         schedule. Completion and cooperative cancellation commit all pending frames.
         A process crash can lose up to checkpoint_interval - 1 uncommitted frames.
         """
+        if not isinstance(self.config, SimulationConfig):
+            raise TypeError("config must be a SimulationConfig")
+        if not callable(getattr(self.stepper, "step", None)):
+            raise TypeError("stepper must provide step(state, context)")
+        for name, callbacks in (("actions", self.actions), ("stop_conditions", self.stop_conditions)):
+            if any(not callable(callback) for callback in callbacks):
+                raise TypeError(f"{name} must contain callables")
+        for name, callback in (("on_progress", on_progress), ("should_cancel", should_cancel)):
+            if callback is not None and not callable(callback):
+                raise TypeError(f"{name} must be callable")
         if not isinstance(state, SimulationState):
             raise TypeError("state must inherit from SimulationState")
         if not np.isfinite(progress_interval_s) or progress_interval_s < 0:
@@ -509,6 +544,7 @@ __all__ = [
     "SimulationFinishReason",
     "SimulationProgress",
     "SimulationOutcome",
+    "SimulationResult",
     "when",
     "quantity",
 ]

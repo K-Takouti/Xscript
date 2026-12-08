@@ -89,3 +89,28 @@ def test_invalid_public_disk_commit_interval(interval, tmp_path):
     with pytest.raises(ValueError, match="checkpoint_interval"):
         runner().run(Counter(), recording_directory=directory, checkpoint_interval=interval)
     assert not directory.exists()
+
+
+@pytest.mark.parametrize("change, message", [
+    ({"config": object()}, "SimulationConfig"),
+    ({"stepper": object()}, "stepper"),
+    ({"quantities": [object()]}, "SimulationQuantity"),
+    ({"quantities": [quantity("value", None)]}, "quantity functions"),
+    ({"actions": [None]}, "actions"),
+    ({"stop_conditions": [None]}, "stop_conditions"),
+])
+def test_bad_extension_contracts_fail_before_creating_recordings(change, message, tmp_path):
+    from dataclasses import replace
+
+    directory = tmp_path / "invalid"
+    with pytest.raises(TypeError, match=message):
+        replace(runner(), **change).run(Counter(), recording_directory=directory)
+    assert not directory.exists()
+
+
+@pytest.mark.parametrize("callback", ["on_progress", "should_cancel"])
+def test_bad_run_hooks_fail_before_creating_recordings(callback, tmp_path):
+    directory = tmp_path / "invalid"
+    with pytest.raises(TypeError, match=callback):
+        runner().run(Counter(), recording_directory=directory, **{callback: 3})
+    assert not directory.exists()

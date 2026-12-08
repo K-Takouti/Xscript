@@ -1,5 +1,14 @@
 # Simulations
 
+## Extension contracts
+
+The public API exports `SimulationConfig`, `SimulationState`, `SimulationContext`,
+`SimulationStepper`, `SimulationRunner`, `SimulationQuantity`, `quantity`, and
+`SimulationResult`. New families can reuse the runner and return the shared result;
+`VerletResult` and `QutipResult` specialize it. See the
+[extension guide](../../../../docs/extending.md) and its executable external-family
+example for the full config/model/initial-state/run workflow.
+
 ## Initial preparation
 
 Public imports include `VerletInitialState` and `QutipInitialState`, alongside

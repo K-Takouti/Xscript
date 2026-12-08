@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from numbers import Integral, Real
 from pathlib import Path
 from typing import Callable, Literal, Optional, Sequence, TypeVar, Union
@@ -16,7 +16,7 @@ from xscript.runtime.simulations.core import (
     SimulationConditional,
     SimulationConfig,
     SimulationContext,
-    SimulationFinishReason,
+    SimulationResult,
     SimulationProgress,
     SimulationQuantity,
     SimulationRunner,
@@ -622,14 +622,8 @@ def _escaped(state: VerletState, time: float) -> np.ndarray:
 
 # ----------------------------------- Result
 @dataclass
-class VerletResult:
-    step_history: np.ndarray
-    hist_time: np.ndarray
-    quantity_history: dict[str, np.ndarray]
-    final_state: VerletState
-    steps_completed: int
-    finish_reason: SimulationFinishReason = "completed"
-    metadata: dict = field(default_factory=dict)
+class VerletResult(SimulationResult[VerletState]):
+    """Common simulation result with particle-history convenience properties."""
 
     @property
     def hist_position(self) -> np.ndarray:
@@ -747,6 +741,10 @@ def verlet_run_sim(
     accelerations such as damping. checkpoint_interval sets disk commit cadence
     in saved frames (default 1), without changing which observations are selected.
     """
+    if not isinstance(config, VerletConfig):
+        raise TypeError("config must be a VerletConfig")
+    if not isinstance(model, VerletModel):
+        raise TypeError("model must be a VerletModel; adapt physical models before running")
     automatic_quantities = {
         "position": verlet_quantity("position", _position),
         "velocity": verlet_quantity("velocity", _velocity),

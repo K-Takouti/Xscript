@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Union
 
 from ..base_model import PhysicalExperiment
 from ..conventions import detuning_rad_s
 from ..models import TwoLevelSystem
 
 if TYPE_CHECKING:
+    from qutip import Qobj
+
+    from xscript.runtime.simulations import QutipConfig, QutipInitialState, QutipResult
     from xscript.physics.atoms import AtomAlkali, AtomicTransition
     from xscript.physics.devices import DeviceLaserGaussian
     from xscript.physics.models import OpticalAttenuation
@@ -79,9 +82,10 @@ def default_laser_experiment() -> LaserDrivenAtom:
 
 
 def run_laser_experiment(
-    experiment: LaserDrivenAtom, config,
-    *, on_progress=None, should_cancel=None, **run_options,
-):
+    experiment: LaserDrivenAtom, config: QutipConfig,
+    *, initial_state: Union[QutipInitialState, Qobj, str] = "ground",
+    provenance=None, on_progress=None, should_cancel=None, **run_options,
+) -> QutipResult:
     """Build validated inputs, record their sources, and run a two-level experiment.
 
     Additional preparation/recording/storage choices are forwarded to
@@ -106,15 +110,16 @@ def run_laser_experiment(
         "transition": experiment.transition, "laser": experiment.laser,
         "attenuation": experiment.attenuation,
     }
-    return run_two_level_experiment(
-        physical, config, on_progress=on_progress,
-        should_cancel=should_cancel,
-        provenance=RunProvenance(
+    if provenance is None:
+        provenance = RunProvenance(
             model="LaserDrivenAtom -> TwoLevelSystem", parameters=parameters,
             recipe="xscript.physics.experiments.laser_driven_atom:run_laser_experiment",
             details={"inputs": inputs},
             notes="Selected two-level transition; other levels and motion are omitted.",
-        ),
+        )
+    return run_two_level_experiment(
+        physical, config, initial_state=initial_state, on_progress=on_progress,
+        should_cancel=should_cancel, provenance=provenance,
         **run_options,
     )
 

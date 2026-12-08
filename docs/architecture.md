@@ -33,6 +33,11 @@ import paths. Tests mirror these four areas.
 
 ## Shared machinery and simulation implementations
 
+See the [extension guide](extending.md) for parameter ownership, the public
+config/model/initial-state/run/result contracts, and an executable third-family
+blueprint. `SimulationResult` is shared by the classical and quantum results;
+external families can return it without registering with the runtime.
+
 `runtime/simulations/core.py`, `recorder.py`, `provenance.py`, and `archive.py` provide
 the machinery shared by all simulation types. Concrete simulations live under
 `runtime/simulations/implementations/`, with each module owning its configuration, runtime
@@ -516,10 +521,12 @@ recording. This keeps the base interface small and usable without a solver.
 uses native QuTiP coefficients with conjugate forward/reverse couplings.
 `physics/experiments/pulses/envelopes.py` describes a single channel of ordered, non-overlapping square
 pulses. It depends only on the standard library and has no hardware or GUI imports.
-`physics/experiments/pulses/sequence.py` runs such a model, deriving the duration
-from its pulses. The run's `steps_per_pulse` setting bounds the solver step by the
+`physics/experiments/pulses/sequence.py` runs such a model with an explicit config,
+or derives the observation window from its pulses when using the step-count
+shortcut. The run's `steps_per_pulse` setting bounds the solver step by the
 shortest pulse duration divided by that setting (default 20). Numerical resolution
 belongs to the recipe, rather than a `max_step_s` property on the physical sequence.
+The bound is applied to a config copy and preserves a caller's tighter limit.
 Ramsey remains an example of this recipe. The continuous laser-driven atom stays
 outside this pulse-specific package.
 

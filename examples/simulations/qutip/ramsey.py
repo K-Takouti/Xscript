@@ -10,7 +10,7 @@ import numpy as np
 from xscript.physics.experiments import run_pulse_experiment
 from xscript.physics.experiments.pulses import PulseSequence
 from xscript.physics.models import TwoLevelSystem
-from xscript.runtime.simulations import QutipInitialState
+from xscript.runtime.simulations import QutipConfig, QutipInitialState
 from xscript.tools import plot_line, plot_show
 
 
@@ -27,15 +27,20 @@ system = TwoLevelSystem(
     detuning_rad_s=2 * np.pi * 0.2e6,
 )
 
-# 3. Run from the ground state through the complete pulse sequence.
-# This recipe builds the QuTiP model and sets the time range from the pulses.
-# It also limits internal solver steps so the short pulses are resolved.
+# 3. Choose the observation grid and prepare the ground state.
+# The recipe adapts the physical model and bounds internal solver steps so the
+# short pulses are resolved. The config determines when we observe the state.
+num_steps = 1000
+config = QutipConfig(
+    num_steps=num_steps,
+    dt_s=drive.duration_s / num_steps,
+    save_every=2,
+)
 initial_state = QutipInitialState(state="ground")
 result = run_pulse_experiment(
     system,
+    config,
     initial_state=initial_state,
-    num_steps=1000,
-    save_every=2,
 )
 
 # 4. Inspect the populations recorded in memory, then plot their evolution.

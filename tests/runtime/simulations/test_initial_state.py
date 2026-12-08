@@ -16,6 +16,45 @@ from xscript.runtime.simulations import (
 )
 
 
+def test_quantum_config_detaches_caller_solver_options():
+    from dataclasses import replace
+    from xscript.runtime.simulations import QutipConfig
+
+    options = {"rtol": 1e-8}
+    config = QutipConfig(10, dt_s=0.1, solver_options=options)
+    options["rtol"] = 0.5
+    assert config.solver_options == {"rtol": 1e-8}
+    changed = replace(config, num_steps=20)
+    changed.solver_options["rtol"] = 0.1
+    assert config.solver_options == {"rtol": 1e-8}
+
+
+@pytest.mark.parametrize("family", ["qutip", "verlet"])
+@pytest.mark.parametrize("wrong_input", ["config", "model"])
+def test_mixed_family_inputs_fail_before_preparation_or_storage(family, wrong_input, tmp_path):
+    from xscript.runtime.simulations import QutipConfig, QutipModel, qutip_run_sim
+
+    configs = {"qutip": QutipConfig(1, dt_s=0.1),
+               "verlet": VerletConfig(1, num_points=1, dt=0.1)}
+    models = {"qutip": QutipModel(hamiltonian=None), "verlet": VerletModel()}
+    other = "verlet" if family == "qutip" else "qutip"
+    config = configs[other if wrong_input == "config" else family]
+    model = models[other if wrong_input == "model" else family]
+    run = qutip_run_sim if family == "qutip" else verlet_run_sim
+    directory = tmp_path / "invalid"
+    with pytest.raises(TypeError, match=wrong_input):
+        run(config, model, initial_state=None, recording_directory=directory)
+    assert not directory.exists()
+
+
+def test_invalid_native_quantum_preparation_reports_the_input_contract():
+    qt = pytest.importorskip("qutip")
+    from xscript.runtime.simulations import QutipConfig, QutipModel, qutip_run_sim
+
+    with pytest.raises(TypeError, match="initial_state must be a QuTiP ket or density matrix"):
+        qutip_run_sim(QutipConfig(1, dt_s=0.1), QutipModel(qt.qeye(2)), initial_state=[1, 0])
+
+
 @pytest.mark.parametrize("positions, velocities, expected", [
     (1.0, 0.0, (1, 1)),
     ([1.0, 2.0], [0.0, 1.0], (2, 1)),

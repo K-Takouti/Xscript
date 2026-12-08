@@ -32,6 +32,8 @@ new code belongs in the four areas above. Atomic-property providers live under
 `physics.atoms.backends`, while numerical solver integrations live under
 `runtime.backends`. Tests mirror the implementation areas.
 See the [source guide](src/xscript/README.md) for where to add new functionality.
+For the config/model/initial-state workflow and a tested blueprint for new models,
+experiments and simulation families, see the [extension guide](docs/extending.md).
 
 ---
 

@@ -50,6 +50,8 @@ class QutipSolver:
         native_solver: Optional[Union[SESolver, MESolver]] = None,
     ) -> None:
         qt = _require_qutip()
+        if not isinstance(initial_state, qt.Qobj) or not (initial_state.isket or initial_state.isoper):
+            raise TypeError("initial_state must be a QuTiP ket or density matrix")
         if native_solver is not None:
             if not isinstance(native_solver, (qt.SESolver, qt.MESolver)):
                 raise TypeError("native_solver must be a QuTiP SESolver or MESolver")

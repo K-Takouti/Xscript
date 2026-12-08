@@ -14,7 +14,7 @@ from xscript.runtime.simulations.core import (
     RecordingPolicy,
     SimulationConfig,
     SimulationContext,
-    SimulationFinishReason,
+    SimulationResult,
     SimulationProgress,
     SimulationQuantity,
     SimulationRunner,
@@ -59,7 +59,7 @@ class QutipConfig(SimulationConfig):
         object.__setattr__(self, "dt_s", dt_s)
         object.__setattr__(self, "start_time_s", start_time_s)
         object.__setattr__(self, "solver", solver)
-        object.__setattr__(self, "solver_options", {} if solver_options is None else solver_options)
+        object.__setattr__(self, "solver_options", {} if solver_options is None else dict(solver_options))
         self.__post_init__()
 
     def __post_init__(self) -> None:
@@ -188,16 +188,8 @@ def _runner_stop_condition(condition: QutipConditionFunction) -> Callable:
 
 
 @dataclass
-class QutipResult:
+class QutipResult(SimulationResult[QutipRunState]):
     """Recorded quantities and final runtime state; no implicit full-state history."""
-
-    step_history: np.ndarray
-    hist_time: np.ndarray
-    quantity_history: dict[str, np.ndarray]
-    final_state: QutipRunState
-    steps_completed: int
-    finish_reason: SimulationFinishReason = "completed"
-    metadata: dict = field(default_factory=dict)
 
 
 def _initial_preparation(state: Qobj, capture: bool) -> dict:
@@ -276,6 +268,10 @@ def qutip_run_sim(
     checkpoint_interval sets disk commit cadence in saved frames (default 1).
     """
 
+    if not isinstance(config, QutipConfig):
+        raise TypeError("config must be a QutipConfig")
+    if not isinstance(model, QutipModel):
+        raise TypeError("model must be a QutipModel; adapt physical models before running")
     if isinstance(initial_state, QutipInitialState):
         initial_state = initial_state.resolve(model)
 

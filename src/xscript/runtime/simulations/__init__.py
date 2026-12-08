@@ -6,7 +6,11 @@ from typing import TYPE_CHECKING
 
 from . import core as base_simulation
 from .archive import RecordedSimulation, SimulationArchive, load_run, save_run
-from .core import RecordingPolicy, SimulationFinishReason, SimulationOutcome, SimulationProgress
+from .core import (
+    RecordingPolicy, SimulationConfig, SimulationConditional, SimulationContext,
+    SimulationFinishReason, SimulationOutcome, SimulationProgress, SimulationQuantity,
+    SimulationResult, SimulationRunner, SimulationState, SimulationStepper, quantity, when,
+)
 from .provenance import RunParameter, RunProvenance, make_run_metadata
 from .recorder import _HistoryRecorder  # noqa: F401 - Preserve the private legacy import path.
 
@@ -20,7 +24,7 @@ _qutip_all = [
 ]
 _verlet_all = [
     "VerletAdapter", "VerletConfig", "VerletInitialState", "VerletModel", "VerletResult", "VerletState",
-    "when", "verlet_quantity", "verlet_escape", "verlet_run_sim",
+    "verlet_quantity", "verlet_escape", "verlet_run_sim",
 ]
 _IMPLEMENTATIONS = {**dict.fromkeys(_qutip_all, "qutip"),
                     **dict.fromkeys(_verlet_all, "verlet")}
@@ -50,6 +54,16 @@ _sys.modules[f"{__name__}.records"] = records
 
 __all__ = [
     "RecordingPolicy",
+    "SimulationConfig",
+    "SimulationConditional",
+    "SimulationContext",
+    "SimulationQuantity",
+    "SimulationResult",
+    "SimulationRunner",
+    "SimulationState",
+    "SimulationStepper",
+    "quantity",
+    "when",
     "SimulationFinishReason",
     "SimulationOutcome",
     "SimulationProgress",

@@ -155,3 +155,65 @@ assert not any(name in sys.modules for name in ('qutip', 'arc', 'PyQt6', 'matplo
 """
     result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=10)
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("recipe", ["laser", "pulse"])
+def test_experiment_recipes_accept_explicit_preparation_and_provenance(recipe):
+    pytest.importorskip("qutip")
+    from xscript.runtime.simulations import QutipConfig, QutipInitialState, RunProvenance
+
+    config = QutipConfig(0, dt_s=1e-8, start_time_s=2e-8)
+    provenance = RunProvenance(model="measured setup", details={"scan_point": 3})
+    options = dict(initial_state=QutipInitialState("excited"), provenance=provenance)
+    if recipe == "laser":
+        result = run_laser_experiment(laser_experiment(), config, **options)
+    else:
+        drive = PulseSequence.ramsey(2*pi*1e6, 2e-6)
+        result = run_pulse_experiment(TwoLevelSystem(rabi_rad_s=drive), config, **options)
+    assert result.metadata["provenance"]["model"] == "measured setup"
+    assert result.metadata["provenance"]["details"] == {"scan_point": 3}
+    np.testing.assert_array_equal(result.hist_time, [config.start_time_s])
+    np.testing.assert_array_equal(result.quantity_history["population_e"], [1])
+
+
+@pytest.mark.parametrize("requested_factor", [0, 0.5, 2])
+def test_pulse_config_is_preserved_and_only_maximum_step_is_capped(monkeypatch, requested_factor):
+    import xscript.runtime.simulations as simulations
+
+    drive = PulseSequence.ramsey(2*pi*1e6, 2e-6)
+    bound = min(p.duration_s for p in drive.pulses) / 20
+    original_options = {"max_step": bound * requested_factor, "atol": 1e-12}
+    config = simulations.QutipConfig(30, dt_s=1e-8, start_time_s=1e-8,
+                                    save_every=3, solver_options=original_options)
+    # Intercept the family entry point to inspect the effective run configuration.
+    monkeypatch.setattr(TwoLevelSystem, "adapt", lambda *args: object())
+    monkeypatch.setattr(simulations, "qutip_run_sim", lambda config, *args, **kwargs: config)
+    effective = run_pulse_experiment(TwoLevelSystem(rabi_rad_s=drive), config)
+    assert effective == replace(config, solver_options={
+        "max_step": bound * (requested_factor if requested_factor == 0.5 else 1), "atol": 1e-12,
+    })
+    assert config.solver_options == original_options
+    assert config.solver_options is not original_options
+
+
+def test_pulse_explicit_config_controls_observation_window():
+    pytest.importorskip("qutip")
+    from xscript.runtime.simulations import QutipConfig
+
+    drive = PulseSequence.ramsey(2*pi*1e6, 2e-6)
+    config = QutipConfig(30, dt_s=1e-8, start_time_s=1e-8, save_every=7)
+    result = run_pulse_experiment(TwoLevelSystem(rabi_rad_s=drive), config)
+    np.testing.assert_allclose(result.hist_time, config.start_time_s +
+                               np.array([0, 7, 14, 21, 28, 30]) * config.dt_s)
+    assert result.hist_time[-1] < drive.duration_s
+    assert config.solver_options == {}
+
+
+@pytest.mark.parametrize("shortcut", [{"num_steps": 20}, {"save_every": 2}])
+def test_pulse_config_and_shortcuts_cannot_silently_conflict(shortcut):
+    from xscript.runtime.simulations import QutipConfig
+
+    drive = PulseSequence.ramsey(2*pi*1e6, 2e-6)
+    with pytest.raises(ValueError, match="not both"):
+        run_pulse_experiment(TwoLevelSystem(rabi_rad_s=drive),
+                             QutipConfig(30, dt_s=1e-8), **shortcut)
