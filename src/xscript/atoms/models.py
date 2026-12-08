@@ -7,7 +7,7 @@ from numbers import Integral, Real
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, ClassVar, Optional, Union, cast
 
-from xscript.constants import PI, EA0, C
+from xscript.constants import EA0
 
 from xscript.backends.registry import BackendName, create_backend
 

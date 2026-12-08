@@ -10,11 +10,12 @@ import numpy as np
 import pytest
 
 from xscript.constants import HBAR
+from xscript.atoms import AtomicLevel, AtomicTransition
 from xscript.convert import convert_ev_to_hz
 from xscript.physics import PhysicalExperiment
 from xscript.physics.experiments import LaserDrivenAtom, run_laser_experiment, run_pulse_experiment
 from xscript.physics.models import OpticalAttenuation, TwoLevelSystem
-from xscript.physics.pulses import PulseSequence
+from xscript.physics.experiments.pulses import PulseSequence
 
 
 class ExampleAtom:
@@ -27,8 +28,11 @@ class ExampleAtom:
 
 def laser_experiment():
     return LaserDrivenAtom(
-        atom=ExampleAtom(), transition=None,
+        atom=ExampleAtom(), transition=AtomicTransition(
+            AtomicLevel(5, 0, 0.5, mj=0.5), AtomicLevel(5, 1, 1.5, mj=1.5), q=1,
+        ),
         laser=SimpleNamespace(
+            q=1,
             frequency_hz=convert_ev_to_hz(2.0) + 5e6,
             electric_field_amplitude_v_m=300.0,
         ),
@@ -62,6 +66,8 @@ def test_laser_recipe_matches_constant_drive_solution():
     assert provenance["parameters"]["rabi_rad_s"]["value"] == physical.rabi_rad_s
     assert provenance["parameters"]["detuning_rad_s"]["value"] == physical.detuning_rad_s
     assert set(provenance["details"]) == {"inputs"}
+    assert provenance["details"]["inputs"]["detuning_convention"] == "atom_minus_laser"
+    assert "ExampleAtom" in provenance["parameters"]["rabi_rad_s"]["source"]
 
 
 @pytest.mark.parametrize("phase,excited_population", [(0.0, 1.0), (pi, 0.0)])
@@ -96,6 +102,28 @@ def test_pulse_recipe_keeps_cooperative_cancellation():
     assert result.finish_reason == "cancelled"
     assert result.steps_completed == 0
     assert len(result.hist_time) == 1
+
+
+def test_pulse_resolution_is_a_run_choice(monkeypatch):
+    import xscript.simulations as simulations
+
+    drive = PulseSequence.ramsey(2*pi*1e6, 2e-6)
+    system = TwoLevelSystem(rabi_rad_s=drive)
+    monkeypatch.setattr(TwoLevelSystem, "adapt", lambda *args: SimpleNamespace(states={"ground": 0}))
+    monkeypatch.setattr(simulations, "qutip_run_sim", lambda config, *args, **kwargs: config)
+    coarse = run_pulse_experiment(system, steps_per_pulse=10)
+    fine = run_pulse_experiment(system, steps_per_pulse=40)
+    assert coarse.dt_s == fine.dt_s
+    assert fine.solver_options["max_step"] == pytest.approx(drive.pulses[0].duration_s / 40)
+    assert coarse.solver_options["max_step"] == 4 * fine.solver_options["max_step"]
+    assert system.rabi_rad_s is drive
+
+
+@pytest.mark.parametrize("resolution", [0, -1, True, 1.5])
+def test_pulse_resolution_must_be_a_positive_integer(resolution):
+    system = TwoLevelSystem(rabi_rad_s=PulseSequence.ramsey(2*pi*1e6, 2e-6))
+    with pytest.raises(ValueError, match="steps_per_pulse"):
+        run_pulse_experiment(system, steps_per_pulse=resolution)
 
 
 def test_gui_snapshots_edit_physical_inputs_directly():

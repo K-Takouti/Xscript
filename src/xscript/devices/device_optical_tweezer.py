@@ -1,13 +1,14 @@
 from dataclasses import dataclass
-from typing import Optional, Union
+from typing import Optional
+from math import isclose, isfinite
 
 from numpy import sqrt
 
 from xscript.constants import PI, C, H, EPSILON_0, HBAR
 
 from xscript.devices.device_laser import (
+    DeviceLaser,
     DeviceLaserGaussian,
-    DeviceLaserGaussianElliptical,
 )
 from xscript.atoms.models import AtomAlkali, AtomicLine, AtomicLevel
 from xscript.tools.tools_math import (
@@ -25,25 +26,13 @@ from xscript.tools.tools_math import (
 class DeviceOpticalTweezer:
 
     atom    : AtomAlkali
-    laser   : Union[
-                DeviceLaserGaussian,
-                DeviceLaserGaussianElliptical,
-            ]
+    laser   : DeviceLaser
     
 
     def __post_init__(self) -> None:
 
-        if not isinstance(
-            self.laser,
-            (
-                DeviceLaserGaussian,
-                DeviceLaserGaussianElliptical,
-            ),
-        ):
-            raise TypeError(
-                "laser must be DeviceLaserGaussian or "
-                "DeviceLaserGaussianElliptical"
-            )
+        if not isinstance(self.laser, DeviceLaser):
+            raise TypeError("laser must implement DeviceLaser")
 
         if not isinstance(self.atom, AtomAlkali):
             raise TypeError(
@@ -137,6 +126,21 @@ class DeviceOpticalTweezer:
 
     # ------------------------------------------------------ Potential
 
+    def trap_potential_cartesian_j(
+        self, position_m: tuple, *, g_f: Optional[float] = None, m_f: Optional[float] = None,
+    ):
+        """Potential in beam-frame (x,y,z) meters, supporting broadcastable arrays."""
+        coefficient = self.trap_coefficient_alkali_j_m2_w(g_f=g_f, m_f=m_f)
+        return coefficient * self.laser.intensity_cartesian_w_m2(*position_m)
+
+    def trap_force_cartesian_n(
+        self, position_m: tuple, *, g_f: Optional[float] = None, m_f: Optional[float] = None,
+    ):
+        """Return (Fx,Fy,Fz) = -grad(U) through the beam's Cartesian interface."""
+        coefficient = self.trap_coefficient_alkali_j_m2_w(g_f=g_f, m_f=m_f)
+        return tuple(-coefficient * derivative for derivative in
+                     self.laser.intensity_gradient_cartesian_w_m3(*position_m))
+
     def trap_potential_alkali(
         self,
         coordinates: tuple,
@@ -209,47 +213,13 @@ class DeviceOpticalTweezer:
                 returns (F_x, F_y, F_z)
         """
 
-        coefficient = self.trap_coefficient_alkali_j_m2_w(
-            g_f=g_f,
-            m_f=m_f,
-        )
-
-        if isinstance(
-            self.laser,
-            DeviceLaserGaussian,
-        ):
-            dI_drho, dI_dz = (
-                self.laser
-                .intensity_gradient_cylindrical_w_m3(
-                    *coordinates
-                )
-            )
-
-            return (
-                -coefficient * dI_drho,
-                -coefficient * dI_dz,
-            )
-
-        if isinstance(
-            self.laser,
-            DeviceLaserGaussianElliptical,
-        ):
-            dI_dx, dI_dy, dI_dz = (
-                self.laser
-                .intensity_gradient_cartesian_w_m3(
-                    *coordinates
-                )
-            )
-
-            return (
-                -coefficient * dI_dx,
-                -coefficient * dI_dy,
-                -coefficient * dI_dz,
-            )
-
-        raise TypeError(
-            "Unsupported laser type"
-        )
+        # Only the circular Gaussian uses the legacy (rho, z) convention.
+        # Elliptical and custom profiles share the Cartesian implementation.
+        if not isinstance(self.laser, DeviceLaserGaussian):
+            return self.trap_force_cartesian_n(coordinates, g_f=g_f, m_f=m_f)
+        coefficient = self.trap_coefficient_alkali_j_m2_w(g_f=g_f, m_f=m_f)
+        gradient = self.laser.intensity_gradient_cylindrical_w_m3(*coordinates)
+        return tuple(-coefficient * derivative for derivative in gradient)
 
     # ------------------------------------------------------ Harmonic approximation
 
@@ -261,48 +231,38 @@ class DeviceOpticalTweezer:
         math_check_negative(trap_minimum_j=minimum_j)
         return sqrt(abs(minimum_j) * curvature_m_inv2 / self.atom.mass_kg)
 
-    def _transverse_frequency(self, laser_type, waist_name, *, g_f, m_f) -> float:
-        if not isinstance(self.laser, laser_type):
-            raise TypeError(f"This trap frequency requires {laser_type.__name__}")
-        waist_m = getattr(self.laser, waist_name)
-        return self._trap_frequency(4.0 / waist_m**2, g_f=g_f, m_f=m_f)
+    def _curvatures(self):
+        values = tuple(self.laser.intensity_curvature_cartesian_m_inv2)
+        if len(values) != 3 or any(not isfinite(value) or value < 0 for value in values):
+            raise ValueError("Beam focus curvatures must be three finite nonnegative scalars")
+        return values
 
     def trap_frequency_radial(
         self, *, g_f: Optional[float] = None, m_f: Optional[float] = None
     ) -> float:
-        """Return radial angular frequency in rad/s for a circular Gaussian."""
-        return self._transverse_frequency(
-            DeviceLaserGaussian, "waist_m", g_f=g_f, m_f=m_f
-        )
+        """Return radial angular frequency for equal transverse focus curvatures."""
+        x, y, _ = self._curvatures()
+        if not isclose(x, y, rel_tol=1e-12, abs_tol=0.0):
+            raise ValueError("A radial frequency requires equal x and y curvatures")
+        return self._trap_frequency(x, g_f=g_f, m_f=m_f)
 
     def trap_frequency_x(
         self, *, g_f: Optional[float] = None, m_f: Optional[float] = None
     ) -> float:
-        """Return x angular frequency in rad/s for an elliptical Gaussian."""
-        return self._transverse_frequency(
-            DeviceLaserGaussianElliptical, "waist_x_m", g_f=g_f, m_f=m_f
-        )
+        """Return the principal x angular frequency in rad/s."""
+        return self._trap_frequency(self._curvatures()[0], g_f=g_f, m_f=m_f)
 
     def trap_frequency_y(
         self, *, g_f: Optional[float] = None, m_f: Optional[float] = None
     ) -> float:
-        """Return y angular frequency in rad/s for an elliptical Gaussian."""
-        return self._transverse_frequency(
-            DeviceLaserGaussianElliptical, "waist_y_m", g_f=g_f, m_f=m_f
-        )
+        """Return the principal y angular frequency in rad/s."""
+        return self._trap_frequency(self._curvatures()[1], g_f=g_f, m_f=m_f)
 
     def trap_frequency_axial(
         self, *, g_f: Optional[float] = None, m_f: Optional[float] = None
     ) -> float:
-        """Return axial angular frequency in rad/s for either Gaussian profile."""
-        if isinstance(self.laser, DeviceLaserGaussian):
-            curvature = 2.0 / self.laser.rayleigh_range_m**2
-        else:
-            curvature = (
-                1.0 / self.laser.rayleigh_range_x_m**2
-                + 1.0 / self.laser.rayleigh_range_y_m**2
-            )
-        return self._trap_frequency(curvature, g_f=g_f, m_f=m_f)
+        """Return the principal z angular frequency in rad/s."""
+        return self._trap_frequency(self._curvatures()[2], g_f=g_f, m_f=m_f)
 
 
     # ------------------------------------------------------ Hyperfine-resolved AC Stark shift

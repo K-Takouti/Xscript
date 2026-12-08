@@ -41,6 +41,8 @@ class SimulationConfig:
 
         if self.save_every <= 0:
             raise ValueError("save_every must be positive")
+        object.__setattr__(self, "num_steps", int(self.num_steps))
+        object.__setattr__(self, "save_every", int(self.save_every))
 
 
 # ----------------------------------- Context
@@ -135,6 +137,8 @@ class RecordingPolicy:
             if value < (1 if name == "every" else 0):
                 raise ValueError(f"Recording {name} is out of range")
         object.__setattr__(self, "steps", tuple(sorted(set(int(step) for step in steps))))
+        if self.every is not None:
+            object.__setattr__(self, "every", int(self.every))
         if self.condition is not None and not callable(self.condition):
             raise TypeError("Recording condition must be callable")
         if (self.quantity is None) != (self.change is None):
@@ -389,6 +393,7 @@ class SimulationRunner:
         should_cancel: Optional[Callable[[], bool]] = None,
         progress_interval_s: float = 0.1,
         recording_directory: Optional[Union[str, Path]] = None,
+        checkpoint_interval: int = 1,
     ) -> SimulationOutcome:
         """Run in the calling thread, mutating ``state`` in place.
 
@@ -403,7 +408,10 @@ class SimulationRunner:
         Set recording_directory to a new run directory to use memory-mapped NPY
         buffers instead of RAM. checkpoints.json
         records the valid prefix; use save_run afterwards for a portable archive.
-        Quantities must remain numerical with a constant shape.
+        Quantities must remain numerical with a constant shape. checkpoint_interval
+        counts saved frames between disk commits, independently of the recording
+        schedule. Completion and cooperative cancellation commit all pending frames.
+        A process crash can lose up to checkpoint_interval - 1 uncommitted frames.
         """
         if not isinstance(state, SimulationState):
             raise TypeError("state must inherit from SimulationState")
@@ -419,7 +427,8 @@ class SimulationRunner:
             raise TypeError("recording must be a RecordingPolicy")
         schedule = _RecordingSchedule(policy, self.config, self.quantities)
         recorder = _HistoryRecorder(
-            schedule.capacity, recording_directory, max_capacity=schedule.max_capacity
+            schedule.capacity, recording_directory, max_capacity=schedule.max_capacity,
+            checkpoint_interval=checkpoint_interval,
         )
 
         steps_completed = 0

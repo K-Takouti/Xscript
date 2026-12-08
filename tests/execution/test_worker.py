@@ -1,10 +1,8 @@
 """Run with: python -m pytest -q tests/execution/test_worker.py"""
 
-import ast
 import multiprocessing as mp
 import os
 import time
-from pathlib import Path
 from concurrent.futures import CancelledError
 from queue import Full
 

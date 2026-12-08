@@ -72,6 +72,49 @@ class QutipConfig(SimulationConfig):
             raise ValueError("solver must be 'auto', 'sesolve', or 'mesolve'")
 
 
+def _copy_initial_qobj(state: Qobj) -> Qobj:
+    from xscript.backends.qutip.solver import _require_qutip
+
+    qt = _require_qutip()
+    if not isinstance(state, qt.Qobj) or not (state.isket or state.isoper):
+        raise TypeError("state must be a model state name or a QuTiP ket/density matrix")
+    return state.copy()
+
+
+@dataclass(frozen=True, eq=False)
+class QutipInitialState:
+    """Prepare a named model state or a native QuTiP ket/density matrix.
+
+    Examples: ``QutipInitialState(state="ground")`` or
+    ``QutipInitialState(state=qt.basis(2, 0))``. Names are resolved through
+    ``model.states`` when the run starts. Native objects are copied on input;
+    each run also receives a copy. Nothing is normalized or converted to a
+    dense array. Preparation belongs to ``QutipConfig.start_time_s``.
+    """
+
+    state: Union[str, Qobj]
+
+    def __post_init__(self) -> None:
+        if isinstance(self.state, str):
+            if not self.state:
+                raise ValueError("state must be a nonempty model state name")
+            return
+        object.__setattr__(self, "state", _copy_initial_qobj(self.state))
+
+    def resolve(self, model: QutipModel) -> Qobj:
+        """Return a fresh native state for this model, preserving sparse storage."""
+        if isinstance(self.state, str):
+            try:
+                state = model.states[self.state]
+            except KeyError as error:
+                available = ", ".join(model.states) or "(none)"
+                raise ValueError(
+                    f"Unknown initial state {self.state!r}. Available states: {available}"
+                ) from error
+            return _copy_initial_qobj(state)
+        return self.state.copy()
+
+
 @dataclass
 class QutipRunState(SimulationState):
     """Runtime container; ``physical_state`` is the native ket or density matrix."""
@@ -182,7 +225,7 @@ def qutip_run_sim(
     config: QutipConfig,
     model: QutipModel,
     *,
-    initial_state: Qobj,
+    initial_state: Union[QutipInitialState, Qobj],
     record: Union[str, Sequence[str]] = (),
     quantities: Sequence[SimulationQuantity] = (),
     stop_conditions: Sequence[QutipConditionFunction] = (),
@@ -192,11 +235,14 @@ def qutip_run_sim(
     progress_interval_s: float = 0.1,
     provenance: Optional[RunProvenance] = None,
     recording_directory: Optional[Union[str, Path]] = None,
+    checkpoint_interval: int = 1,
     recording: Optional[RecordingPolicy] = None,
     capture_initial_state: bool = True,
 ) -> QutipResult:
     """Evolve with QuTiP; record and stop through the existing SimulationRunner.
 
+    Supply ``initial_state=QutipInitialState(state="ground")`` (a model state
+    name) or wrap a native ket/density matrix. Native Qobj inputs remain accepted.
     The initial state belongs to ``config.start_time_s``. Stop conditions are
     checked initially and after each observation step, not at QuTiP's internal
     integration steps. The initial and final checkpoints are always recorded.
@@ -227,7 +273,11 @@ def qutip_run_sim(
     with a shared RecordingPolicy. Its condition receives (state, context), and
     its quantity name can refer to a selected observable or custom quantity.
     Known schedules preallocate storage; event/change schedules grow as needed.
+    checkpoint_interval sets disk commit cadence in saved frames (default 1).
     """
+
+    if isinstance(initial_state, QutipInitialState):
+        initial_state = initial_state.resolve(model)
 
     observable_names = (record,) if isinstance(record, str) else record
     run_quantities = [_observable_quantity(model, name) for name in observable_names]
@@ -263,6 +313,8 @@ def qutip_run_sim(
         provenance=provenance,
         callbacks={"quantities": run_quantities, "stop_conditions": stop_conditions},
         recording=recording_policy,
+        storage={"mode": "disk" if recording_directory is not None else "ram",
+                 "checkpoint_interval": checkpoint_interval},
     )
     runner = SimulationRunner(
         config=config,
@@ -277,6 +329,7 @@ def qutip_run_sim(
         should_cancel=should_cancel,
         progress_interval_s=progress_interval_s,
         recording_directory=recording_directory,
+        checkpoint_interval=checkpoint_interval,
     )
     return QutipResult(
         step_history=outcome.step_history,
@@ -291,6 +344,7 @@ def qutip_run_sim(
 
 __all__ = [
     "QutipConfig",
+    "QutipInitialState",
     "QutipModel",
     "QutipResult",
     "QutipRunState",

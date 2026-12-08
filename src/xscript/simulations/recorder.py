@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import uuid
+from numbers import Integral
 from pathlib import Path
 from typing import Mapping, Optional, Union
 
@@ -33,20 +34,20 @@ class _HistoryRecorder:
         max_capacity: Optional[int] = None,
         checkpoint_interval: int = 1,
     ) -> None:
-        if isinstance(capacity, bool) or not isinstance(capacity, int) or capacity < 0:
+        if isinstance(capacity, bool) or not isinstance(capacity, Integral) or capacity < 0:
             raise ValueError("capacity must be a non-negative integer")
         if max_capacity is None:
             max_capacity = capacity
-        if (isinstance(max_capacity, bool) or not isinstance(max_capacity, int)
+        if (isinstance(max_capacity, bool) or not isinstance(max_capacity, Integral)
                 or max_capacity < capacity):
             raise ValueError("max_capacity must be an integer >= capacity")
-        if (isinstance(checkpoint_interval, bool) or not isinstance(checkpoint_interval, int)
+        if (isinstance(checkpoint_interval, bool) or not isinstance(checkpoint_interval, Integral)
                 or checkpoint_interval < 1):
             raise ValueError("checkpoint_interval must be a positive integer")
 
-        self.capacity = capacity
-        self.max_capacity = max_capacity
-        self.checkpoint_interval = checkpoint_interval
+        self.capacity = int(capacity)
+        self.max_capacity = int(max_capacity)
+        self.checkpoint_interval = int(checkpoint_interval)
         self.count = 0
         self.directory = None if directory is None else Path(directory)
         if self.directory is not None:
@@ -67,18 +68,14 @@ class _HistoryRecorder:
     def _replace_buffer(
         self, buffer: np.ndarray, filename: str, capacity: int, dtype: np.dtype
     ) -> tuple[np.ndarray, str]:
-        if self.directory is None:
-            replacement = self._allocate(filename, (capacity, *buffer.shape[1:]), dtype)
-            replacement[:self.count] = buffer[:self.count]
-            return replacement, filename
-
         # Never replace an open mmap in place. The previous checkpoint must
         # continue to point to a complete, undisturbed file until commit.
         # A fresh, bounded name avoids accumulating a UUID on every resize.
-        new_filename = f"buffer_{uuid.uuid4().hex}.npy"
+        new_filename = filename if self.directory is None else f"buffer_{uuid.uuid4().hex}.npy"
         replacement = self._allocate(new_filename, (capacity, *buffer.shape[1:]), dtype)
         replacement[:self.count] = buffer[:self.count]
-        self._stale_files.add(self.directory / filename)
+        if self.directory is not None:
+            self._stale_files.add(self.directory / filename)
         return replacement, new_filename
 
     def _grow(self) -> None:

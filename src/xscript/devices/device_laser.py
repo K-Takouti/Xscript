@@ -1,5 +1,5 @@
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Optional
 
 import numpy as np
@@ -18,8 +18,8 @@ class DeviceLaser(ABC):
     """Abstract dataclass representing a laser."""
 
     name: str
-    wavelength_nm: float
-    power_mw: float
+    wavelength_nm: float = field(metadata={"label": "Wavelength", "unit": "nm"})
+    power_mw: float = field(metadata={"label": "Power", "unit": "mW"})
     polarization: Optional[int] = None
 
     def __init__(
@@ -89,6 +89,28 @@ class DeviceLaser(ABC):
         """Return the intensity at the supplied coordinates."""
         ...
 
+    def intensity_cartesian_w_m2(self, x_m, y_m, z_m):
+        """Intensity in beam-frame Cartesian coordinates, with the focus at (0,0,0).
+
+        Coordinates may be broadcastable arrays. Profiles used in composed
+        spatial calculations implement this interface; legacy native-coordinate
+        methods remain available separately.
+        """
+        raise NotImplementedError(f"{type(self).__name__} has no Cartesian intensity profile")
+
+    def intensity_gradient_cartesian_w_m3(self, x_m, y_m, z_m):
+        """Return (dI/dx, dI/dy, dI/dz), each broadcastable to the coordinates."""
+        raise NotImplementedError(f"{type(self).__name__} has no Cartesian intensity gradient")
+
+    @property
+    def intensity_curvature_cartesian_m_inv2(self) -> tuple[float, float, float]:
+        """Return -diag(Hessian(I))/I(0) at a stationary focus in principal axes.
+
+        Smooth profiles can provide this capability for a harmonic trap
+        approximation. Profiles with undefined curvature need not implement it.
+        """
+        raise NotImplementedError(f"{type(self).__name__} has no focus-curvature model")
+
 
 # --------------------------------------------------
 # Gaussian
@@ -97,7 +119,7 @@ class DeviceLaser(ABC):
 @dataclass(init=False)
 class DeviceLaserGaussian(DeviceLaser):
 
-    waist_um: float = 1.0
+    waist_um: float = field(default=1.0, metadata={"label": "Beam waist", "unit": "µm"})
 
     def __init__(
         self,
@@ -148,6 +170,24 @@ class DeviceLaserGaussian(DeviceLaser):
             2 * self.power_w / (PI * w_z**2)
             * np.exp(-2 * rho_m**2 / w_z**2)
         )
+
+    def intensity_cartesian_w_m2(self, x_m, y_m, z_m):
+        return self.intensity_w_m2(np.hypot(x_m, y_m), z_m)
+
+    def intensity_gradient_cartesian_w_m3(self, x_m, y_m, z_m):
+        intensity = self.intensity_cartesian_w_m2(x_m, y_m, z_m)
+        width_squared = self.beam_radius_m(z_m)**2
+        radius_squared = np.asarray(x_m)**2 + np.asarray(y_m)**2
+        return (
+            -4 * np.asarray(x_m) / width_squared * intensity,
+            -4 * np.asarray(y_m) / width_squared * intensity,
+            2 * np.asarray(z_m) / (self.rayleigh_range_m**2 + np.asarray(z_m)**2)
+            * (2 * radius_squared / width_squared - 1) * intensity,
+        )
+
+    @property
+    def intensity_curvature_cartesian_m_inv2(self):
+        return 4 / self.waist_m**2, 4 / self.waist_m**2, 2 / self.rayleigh_range_m**2
 
     def intensity_radial_w_m2(self, rho_m):
         """Return I(rho,z=0) in W/m²."""
@@ -200,8 +240,8 @@ class DeviceLaserGaussian(DeviceLaser):
 class DeviceLaserGaussianElliptical(DeviceLaser):
     """Elliptical Gaussian beam with coincident x- and y-waists at z = 0."""
 
-    waist_x_um: float
-    waist_y_um: float
+    waist_x_um: float = field(metadata={"label": "X beam waist", "unit": "µm"})
+    waist_y_um: float = field(metadata={"label": "Y beam waist", "unit": "µm"})
 
     def __init__(
         self,
@@ -276,6 +316,16 @@ class DeviceLaserGaussianElliptical(DeviceLaser):
                 -2.0 * x_m**2 / w_x**2
                 -2.0 * y_m**2 / w_y**2
             )
+        )
+
+    def intensity_cartesian_w_m2(self, x_m, y_m, z_m):
+        return self.intensity_w_m2(x_m, y_m, z_m)
+
+    @property
+    def intensity_curvature_cartesian_m_inv2(self):
+        return (
+            4 / self.waist_x_m**2, 4 / self.waist_y_m**2,
+            1 / self.rayleigh_range_x_m**2 + 1 / self.rayleigh_range_y_m**2,
         )
 
     def intensity_transverse_w_m2(self, x_m, y_m):

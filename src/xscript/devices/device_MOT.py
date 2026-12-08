@@ -7,6 +7,7 @@ from xscript.atoms.models import AtomAlkali, AtomicLine
 from xscript.devices.device_laser import DeviceLaser
 from xscript.devices.device_magnet import MagneticFieldSource
 from xscript.tools.tools_math import math_check_positive
+from xscript.physics.conventions import DetuningConvention, detuning_hz
 
 
 # TODO Check Me 
@@ -154,10 +155,7 @@ class DeviceMOT:
     def cooling_transition_frequency_hz(self) -> float:
         """Return the cooling transition frequency in Hz."""
 
-        return (
-            self.cooling_line.omega_rad_s
-            / (2.0 * PI)
-        )
+        return self.cooling_line.frequency_hz
 
 
     # ------------------------------------------------------ Cooling laser detuning
@@ -165,13 +163,17 @@ class DeviceMOT:
     def cooling_detuning_hz(
         self,
         laser: DeviceLaser,
+        *,
+        convention=DetuningConvention.LASER_MINUS_ATOM,
     ) -> float:
         """
         Return laser detuning from the cooling transition in Hz.
 
         delta = f_laser - f_transition
 
-        Red detuning therefore gives delta < 0.
+        Red detuning therefore gives delta < 0 by default, preserving the
+        historical MOT API. Pass convention=DetuningConvention.ATOM_MINUS_LASER
+        when supplying this value to TwoLevelSystem (then convert Hz to rad/s).
         """
 
         if laser not in self.cooling_lasers:
@@ -179,23 +181,26 @@ class DeviceMOT:
                 "laser is not part of this MOT cooling configuration"
             )
 
-        return (
-            laser.frequency_hz
-            - self.cooling_transition_frequency_hz
+        return detuning_hz(
+            self.cooling_transition_frequency_hz, laser.frequency_hz,
+            convention=convention,
         )
 
 
     def cooling_detuning_rad_s(
         self,
         laser: DeviceLaser,
+        *,
+        convention=DetuningConvention.LASER_MINUS_ATOM,
     ) -> float:
-        """Return cooling-laser detuning in rad/s."""
+        """Return angular detuning; select ATOM_MINUS_LASER for TwoLevelSystem."""
 
         return (
             2.0
             * PI
             * self.cooling_detuning_hz(
                 laser=laser,
+                convention=convention,
             )
         )
 

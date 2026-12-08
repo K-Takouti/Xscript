@@ -11,6 +11,7 @@ from typing import Optional, Sequence
 from .binding import ExperimentSnapshot, ModelBinding, ModelDefinition, RunView
 from .controller import RunController
 from .forms import ParameterForm
+from .theme import apply_workbench_theme
 
 from PyQt6.QtCore import Qt, pyqtSlot
 from PyQt6.QtGui import QCloseEvent
@@ -36,7 +37,9 @@ class SimulationWindow(QMainWindow):
         if not definitions:
             raise ValueError("Supply at least one ModelDefinition")
         self.setWindowTitle("Xscript — Model workbench")
-        self.resize(820, 650)
+        self.resize(1120, 800)
+        self.setMinimumSize(780, 560)
+        apply_workbench_theme(self)
         self.controller = RunController(self)
         self.pages = []
         self._active_index = None
@@ -50,10 +53,11 @@ class SimulationWindow(QMainWindow):
         layout = QVBoxLayout(central)
         layout.setContentsMargins(16, 16, 16, 16)
         layout.setSpacing(10)
-        introduction = QLabel(
-            "Edit model inputs in their native units. Nested objects have their own groups. "
-            "Run a calculation, then open its results with Plot."
-        )
+        heading = QLabel("Model workbench")
+        heading.setObjectName("app_title")
+        layout.addWidget(heading)
+        introduction = QLabel("Explore the modules, edit physical inputs, then run a calculation.")
+        introduction.setProperty("muted", True)
         introduction.setWordWrap(True)
         layout.addWidget(introduction)
         self.tabs = QTabWidget()
@@ -61,14 +65,17 @@ class SimulationWindow(QMainWindow):
             binding = ModelBinding(ExperimentSnapshot(
                 definition.model, definition.settings
             ))
-            form = ParameterForm(binding)
+            form = ParameterForm(
+                binding, presentation=definition.presentation,
+                title=definition.title, description=definition.description,
+            )
             self.pages.append(_ModelPage(definition, form))
             self.tabs.addTab(form, definition.title)
             form.changed.connect(lambda path, i=index: self._inputs_changed(i, path))
         layout.addWidget(self.tabs, 1)
 
         buttons = QHBoxLayout()
-        self.run_button = QPushButton("Run")
+        self.run_button = QPushButton("Run calculation")
         self.run_button.setObjectName("run_button")
         self.run_button.setShortcut("Ctrl+Return")
         self.run_button.clicked.connect(self._run)
@@ -81,18 +88,23 @@ class SimulationWindow(QMainWindow):
         self.plot_button.clicked.connect(self._plot)
         self.details_button = QPushButton("Run details")
         self.details_button.clicked.connect(self._details)
-        for button in (self.run_button, self.cancel_button, self.plot_button, self.details_button):
+        for button in (self.run_button, self.cancel_button):
+            buttons.addWidget(button)
+        buttons.addStretch(1)
+        for button in (self.plot_button, self.details_button):
             buttons.addWidget(button)
         layout.addLayout(buttons)
         self.progress = QProgressBar()
         self.progress.setRange(0, 1000)
         self.progress.setValue(0)
+        self.progress.setTextVisible(False)
         layout.addWidget(self.progress)
         self.status = QLabel("Ready.")
         self.status.setTextFormat(Qt.TextFormat.PlainText)
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
         self.error = QLabel()
+        self.error.setObjectName("error")
         self.error.setTextFormat(Qt.TextFormat.PlainText)
         self.error.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.error.setWordWrap(True)
@@ -158,6 +170,7 @@ class SimulationWindow(QMainWindow):
             self._cancel_requested = False
             self.controller.start(page.definition.runner, snapshot)
         except Exception as error:
+            self.current_page.form.focus_error(str(error))
             self._failed(str(error), "")
             self._sync_controls()
 

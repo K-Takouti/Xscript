@@ -1,0 +1,210 @@
+"""Preparation contracts, repeatable runs, and compatibility with existing inputs."""
+
+import pickle
+import subprocess
+import sys
+
+import numpy as np
+import pytest
+
+from xscript.simulations import (
+    QutipInitialState,
+    VerletConfig,
+    VerletInitialState,
+    VerletModel,
+    verlet_run_sim,
+)
+
+
+@pytest.mark.parametrize("positions, velocities, expected", [
+    (1.0, 0.0, (1, 1)),
+    ([1.0, 2.0], [0.0, 1.0], (2, 1)),
+    ([[1.0, 2.0, 3.0]], 0.0, (1, 3)),
+    ([[1.0, 2.0], [3.0, 4.0]], [[0.0, 1.0], [2.0, 3.0]], (2, 2)),
+])
+def test_classical_shapes(positions, velocities, expected):
+    initial = VerletInitialState(positions=positions, velocities=velocities)
+    assert initial.positions.shape == initial.velocities.shape == expected
+    assert (initial.num_points, initial.dimensions) == expected
+    assert not initial.positions.flags.writeable
+    assert not initial.velocities.flags.writeable
+
+
+@pytest.mark.parametrize("positions, velocities, error, message", [
+    ([], 0.0, ValueError, "nonempty"),
+    ([[]], 0.0, ValueError, "nonempty"),
+    (np.zeros((1, 1, 1)), 0.0, ValueError, "points, dimensions"),
+    ([np.nan], 0.0, ValueError, "finite"),
+    ([1.0], np.inf, ValueError, "finite"),
+    ([1j], 0.0, TypeError, "real numbers"),
+    ([1.0], 1j, TypeError, "real numbers"),
+    ([1.0, 2.0], [0.0], ValueError, "match positions"),
+    ([[1.0, 2.0]], [0.0, 0.0], ValueError, "match positions"),
+])
+def test_invalid_classical_inputs(positions, velocities, error, message):
+    with pytest.raises(error, match=message):
+        VerletInitialState(positions=positions, velocities=velocities)
+
+
+@pytest.mark.parametrize("method", ["velocity_verlet", "midpoint"])
+def test_repeat_runs_and_legacy_equivalence(method):
+    positions = np.array([[1.0, 2.0], [3.0, 4.0]])
+    velocities = np.array([[0.5, 0.0], [0.0, 0.5]])
+    initial = VerletInitialState(positions, velocities)
+    positions[:] = velocities[:] = 99.0
+    config = VerletConfig(20, num_points=initial.num_points, dt=0.01, method=method)
+    model = VerletModel(accelerations=[lambda state, t: -state.positions])
+    first = verlet_run_sim(config, model, initial_state=initial)
+    first.final_state.positions[:] = 99.0
+    second = verlet_run_sim(config, model, initial_state=initial)
+    legacy = verlet_run_sim(
+        config, model,
+        position_fn=lambda i: initial.positions[i], velocity_fn=lambda i: initial.velocities[i],
+    )
+    np.testing.assert_array_equal(first.hist_position, second.hist_position)
+    np.testing.assert_array_equal(second.hist_position, legacy.hist_position)
+    np.testing.assert_array_equal(initial.positions, [[1.0, 2.0], [3.0, 4.0]])
+    np.testing.assert_array_equal(second.metadata["preparation"]["positions"], initial.positions)
+
+
+def test_count_conflicts_missing_preparation_and_model_override():
+    config = VerletConfig(1, num_points=2, dt=0.01)
+    initial = VerletInitialState([1.0, 2.0], 0.0)
+    model = VerletModel(position_fn=lambda i: 99.0, velocity_fn=lambda i: 99.0)
+    with pytest.raises(ValueError, match="match config.num_points"):
+        verlet_run_sim(config, model, initial_state=VerletInitialState([1.0], 0.0))
+    for argument in ("position_fn", "velocity_fn"):
+        with pytest.raises(ValueError, match="not both"):
+            verlet_run_sim(config, model, initial_state=initial, **{argument: lambda i: 0.0})
+    with pytest.raises(TypeError, match="VerletInitialState"):
+        verlet_run_sim(config, model, initial_state=[1.0, 2.0])
+    with pytest.raises(ValueError, match="initial_state=VerletInitialState"):
+        verlet_run_sim(config, VerletModel())
+    result = verlet_run_sim(config, model, initial_state=initial)
+    np.testing.assert_array_equal(result.final_positions, [[1.0], [2.0]])
+
+
+def test_gaussian_reproducibility_and_global_rng_isolation():
+    global_state = np.random.get_state()
+    first = VerletInitialState.gaussian(
+        10, position_std=0.5, velocity_std=0.2, dimensions=3, seed=7,
+    )
+    second = VerletInitialState.gaussian(
+        10, position_std=0.5, velocity_std=0.2, dimensions=3, seed=7,
+    )
+    np.testing.assert_array_equal(first.positions, second.positions)
+    np.testing.assert_array_equal(first.velocities, second.velocities)
+    assert first.positions.shape == (10, 3)
+    for before, after in zip(global_state, np.random.get_state()):
+        np.testing.assert_equal(before, after)
+    resting = VerletInitialState.gaussian(
+        2, position_std=0.0, position_mean=3.0, velocity_std=0.0, seed=7,
+    )
+    np.testing.assert_array_equal(resting.positions, [[3.0], [3.0]])
+    np.testing.assert_array_equal(resting.velocities, [[0.0], [0.0]])
+    restored = pickle.loads(pickle.dumps(first))
+    np.testing.assert_array_equal(restored.positions, first.positions)
+    assert not restored.positions.flags.writeable
+    assert not restored.velocities.flags.writeable
+
+
+@pytest.mark.parametrize("settings, error", [
+    ({"num_points": 0}, ValueError),
+    ({"num_points": True}, TypeError),
+    ({"dimensions": 1.5}, TypeError),
+    ({"dimensions": 0}, ValueError),
+    ({"position_std": -1.0}, ValueError),
+    ({"velocity_std": -1.0}, ValueError),
+    ({"velocity_mean": np.nan}, ValueError),
+    ({"position_mean": [1.0, 2.0]}, ValueError),
+    ({"position_std": 1j}, ValueError),
+])
+def test_gaussian_validation(settings, error):
+    arguments = dict(num_points=3, position_std=1.0, velocity_std=0.0)
+    with pytest.raises(error):
+        VerletInitialState.gaussian(**{**arguments, **settings})
+
+
+def test_harmonic_recipe_accepts_preparation():
+    from xscript.physics.experiments import run_harmonic_experiment
+    from xscript.physics.models import HarmonicTrap
+
+    initial = VerletInitialState([1.0], 0.0)
+    result = run_harmonic_experiment(
+        HarmonicTrap(mass_kg=1.0, omega_rad_s=0.0),
+        VerletConfig(3, num_points=1, dt=0.1), initial_state=initial,
+    )
+    np.testing.assert_array_equal(result.final_positions, [[1.0]])
+
+
+def test_named_preparation_does_not_import_optional_dependencies():
+    script = """
+import sys
+from xscript.simulations import QutipInitialState, VerletInitialState
+assert QutipInitialState(state='ground').state == 'ground'
+assert VerletInitialState([1.0], 0.0).num_points == 1
+assert not any(name in sys.modules for name in ('qutip', 'arc', 'PyQt6', 'matplotlib.pyplot'))
+"""
+    result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=15)
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("density", [False, True])
+def test_qutip_named_native_and_wrapped_inputs_agree(density):
+    qt = pytest.importorskip("qutip")
+    from xscript.physics.models import TwoLevelSystem, two_level_qutip
+    from xscript.simulations import QutipConfig, qutip_run_sim
+
+    model = TwoLevelSystem(rabi_rad_s=1.0).adapt(two_level_qutip)
+    native = model.states["ground"].proj() if density else model.states["ground"]
+    # Keep density preparation sparse through the wrapper.
+    native = native.to("CSR")
+    initial = QutipInitialState(state=native)
+    assert type(initial.state.data) is type(native.data)
+    snapshot = native.copy()
+    native.dims = [[1, 2], [1, 2] if density else [1, 1]]
+    assert initial.state.dims == snapshot.dims
+    config = QutipConfig(10, dt_s=0.1)
+    outputs = [qutip_run_sim(config, model, initial_state=state, record="population_e")
+               for state in (initial, initial, snapshot, QutipInitialState("ground"))]
+    for result in outputs[1:]:
+        np.testing.assert_allclose(result.quantity_history["population_e"],
+                                   outputs[0].quantity_history["population_e"], atol=1e-6)
+    assert (initial.state - snapshot).norm() == 0
+    if density:
+        assert outputs[0].metadata["backend"]["solver"] == "mesolve"
+        assert outputs[0].metadata["preparation"]["state"]["format"] == "csr"
+    assert isinstance(initial.resolve(model), qt.Qobj)
+
+
+def test_qutip_errors_and_recipe_forwarding():
+    qt = pytest.importorskip("qutip")
+    from xscript.physics.experiments import run_pulse_experiment, run_two_level_experiment
+    from xscript.physics.experiments.pulses import PulseSequence
+    from xscript.physics.models import TwoLevelSystem, two_level_qutip
+    from xscript.simulations import QutipConfig, qutip_run_sim
+
+    config = QutipConfig(1, dt_s=0.1)
+    system = TwoLevelSystem(rabi_rad_s=0.0)
+    with pytest.raises(ValueError, match="nonempty"):
+        QutipInitialState("")
+    for value in (None, [1.0, 0.0], qt.basis(2, 0).dag()):
+        with pytest.raises(TypeError, match="ket/density matrix"):
+            QutipInitialState(value)
+    from xscript.simulations import QutipModel
+
+    invalid_model = QutipModel(hamiltonian=qt.sigmaz(), states={"ground": "not a Qobj"})
+    with pytest.raises(TypeError, match="ket/density matrix"):
+        QutipInitialState("ground").resolve(invalid_model)
+    with pytest.raises(ValueError, match="Available states:.*ground"):
+        qutip_run_sim(
+            config, system.adapt(two_level_qutip), initial_state=QutipInitialState("bad"),
+        )
+    excited = run_two_level_experiment(system, config, initial_state=QutipInitialState("excited"))
+    assert excited.quantity_history["population_e"][-1] == pytest.approx(1.0)
+    drive = PulseSequence.ramsey(2*np.pi*1e6, 2e-6)
+    result = run_pulse_experiment(
+        TwoLevelSystem(rabi_rad_s=drive), num_steps=40,
+        initial_state=QutipInitialState("ground"),
+    )
+    assert result.quantity_history["population_e"][-1] == pytest.approx(1.0, abs=2e-6)

@@ -86,8 +86,9 @@ plotting were not measured.
 Fresh-worker creation plus dispatch took roughly 0.11–0.12 s at the median.
 Classical import/model setup took about 0.05 s; quantum setup about 0.60 s.
 Shutdown added roughly 0.04–0.10 s for classical cases and 0.16–0.21 s for quantum
-cases. Pool reuse may matter for short repeated jobs, but this batch did not
-measure a reused pool or concurrent scaling.
+cases. This historical batch did not measure concurrent scaling. The current
+worker uses a fresh process for every job; retaining a ProcessWorker instance
+does not reuse child processes. Batch short scan points to amortize startup.
 
 ## Decisions and next measurements
 
@@ -110,23 +111,112 @@ From the repository root, in an environment with the QuTiP extra:
 
 ```bash
 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
-PYTHONPATH=src python examples/execution/profile_simulations.py \
+PYTHONPATH=src python tools/benchmarks/profile_simulations.py \
   --output results/profile.json --directory . --repeats 3
 ```
 
 The Linux-only tool accepts `--particles`, `--classical-steps`, `--dimension`, and
 `--quantum-steps`. Choose a fresh output filename, or use `--overwrite` explicitly.
-All samples are saved after each completed case. The script remains under
-`examples/execution` because it measures existing APIs; measurement artifacts and
-their interpretation live together under `docs`.
+All samples are saved after each completed case. The full benchmark lives under
+`tools/benchmarks`; `examples/execution/profile_simulations.py` is a short timing
+introduction. Measurement artifacts and their interpretation live under `docs`.
 
 
-# conclusion 
+## Stabilization measurements
 
-| Priority | Action | Reason |
-|---|---|---|
-| High | Record only necessary observables | Major memory savings |
-| High | Investigate disk recording frequency | Largest measured recording overhead |
-| Medium | Test larger simulations | Current histories fit in RAM |
-| Low | Optimize IPC | Transfers take only 46–62 ms |
-| Low | Optimize process startup | ~120 ms compared with ~2.5 s simulation |
+The [updated standard-size report](profiling-stabilization-2026-12-07.json)
+contains another 33 successful measurements after the classical integrator
+optimization. The workloads, dependency versions, machine, and native thread
+limits match the historical batch above. All particles remain active in this
+workload: the integrator now avoids Boolean gathers and redundant acceleration
+buffers in that case. Masked execution remains available for escaped particles.
+Force callbacks receive read-only state; actions explicitly perform mutations.
+Convergence, energy, escaped-particle, and action tests protect those semantics.
+
+| Workload and recording | Current median run, s | Historical median run, s |
+| --- | --- | --- |
+| Classical, no history | 0.192 | 2.480 |
+| Classical, RAM positions | 0.208 | 2.329 |
+| Classical, disk positions | 1.078 | 3.413 |
+| Quantum, no history | 2.729 | 2.458 |
+| Quantum, occupation only | 2.709 | 2.545 |
+| Quantum, RAM density matrices | 2.751 | 2.375 |
+| Quantum, disk density matrices | 3.406 | 3.112 |
+
+The classical RAM-history median is about eleven times faster than the earlier
+measurement. This comparison is observational: the updated harness also samples
+parent and process-tree RSS, and includes parent result inspection. It is not a
+controlled attribution of every timing difference to one code change. The
+quantum solver was not optimized; its measured times increased in this batch.
+These numbers do not establish a general quantum regression or improvement.
+
+Disk checkpoints still commit every recorded frame in this comparison. The new
+public `checkpoint_interval` option can reduce commit frequency while normal
+completion and cooperative cancellation flush the final frame. Its value is
+stored in run metadata. A forced process termination can lose uncommitted frames.
+Measure the desired cadence on the target filesystem before selecting it.
+
+Archive inspection now uses `load_run(..., mmap_directory=...)`: selected NPY
+members stream from the compressed archive into a fresh directory, then open as
+read-only memory maps. This bounds decompression buffering; it does not eliminate
+disk extraction or the OS page cache. At the standard size, median archive export
+was 0.814 s classical and 0.643 s quantum; parent extraction/loading took 0.116 s
+and 0.101 s respectively. Rendering a decimated scalar trace took about 0.03 s.
+Archive compression remains substantially more expensive than returning small
+arrays. Select quantities explicitly when the parent only needs some channels.
+
+### Larger concurrent run
+
+The [concurrent report](profiling-concurrent-2026-12-07.json) contains 22 successful
+jobs: one batch of two simultaneous jobs for each of the eleven cases. Classical
+jobs use 20,000 particles and 2,000 steps; quantum jobs use dimension 192 and
+1,000 intervals. Disk commits occur every ten saved frames. Each job still runs
+in its own fresh process.
+
+| Case | Median integration per job, s | Batch wall time, s | History per job, MiB |
+| --- | --- | --- | --- |
+| Classical, RAM positions / summary | 2.000 | 2.198 | 92.01 |
+| Classical, disk positions / summary | 1.829 | 1.996 | 92.01 |
+| Quantum, occupation / summary | 19.087 | 20.319 | 0.0023 |
+| Quantum, RAM density matrices / summary | 17.411 | 18.512 | 56.81 |
+| Quantum, disk density matrices / summary | 18.152 | 19.193 | 56.81 |
+
+Batch wall time includes setup and result collection. Two jobs in one batch are
+not independent repetitions, and there is no same-size sequential control here;
+this demonstrates concurrent execution, not a parallel speedup or a scaling law.
+The largest observed process-tree RSS across the run was about 904 MiB; parent
+RSS reached about 481 MiB. The parent stays alive across cases, so those values
+include retained allocator capacity, plotting state, and earlier imports. Tree
+RSS sums resident pages across processes and can double-count shared pages. Use
+the per-case parent baseline in the report rather than treating absolute peaks
+as isolated allocation costs. Histories still fit comfortably in available RAM;
+behavior under memory pressure remains an experimental validation task.
+
+Both new reports include the Git revision, dirty-tree flag, package source hash,
+and profiling-script hash. The dirty-tree hashes identify the measured code more
+precisely than the commit alone. RSS is sampled every 20 ms, so short peaks may
+be missed. Return timing now explicitly includes child exit and scheduling;
+ordered collection of concurrent results can also include waiting behind another
+job. It must not be interpreted as IPC bandwidth or compared directly with the
+historical sub-millisecond summary-return figures.
+
+Reproduce the two new runs with fresh output paths:
+
+```bash
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 MPLBACKEND=Agg \
+PYTHONPATH=src python tools/benchmarks/profile_simulations.py \
+  --output results/stabilization.json --directory . --repeats 3 --inspect-results
+
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 MPLBACKEND=Agg \
+PYTHONPATH=src python tools/benchmarks/profile_simulations.py \
+  --output results/concurrent.json --directory . --repeats 1 \
+  --particles 20000 --dimension 192 --concurrency 2 \
+  --checkpoint-interval 10 --inspect-results
+```
+
+For short classical scans, startup is now a substantial fraction of total time;
+batch scan points inside a job before considering a persistent worker pool.
+Keep observable-only quantum recording as the default for plots. The next
+capacity measurement should use a real experimental workload with histories
+larger than available RAM, on its intended storage, with the required durability
+cadence and cancellation behavior.

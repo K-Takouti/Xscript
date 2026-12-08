@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import traceback
+from math import isfinite
 from concurrent.futures import CancelledError
 from threading import Event
 from typing import Callable, Optional
@@ -22,11 +23,13 @@ class _ProcessTask(QThread):
 
     progress = pyqtSignal(object)
 
-    def __init__(self, function: Callable, request: object, parent: QObject) -> None:
+    def __init__(self, function: Callable, request: object, parent: QObject,
+                 cancellation_grace_s: float) -> None:
         super().__init__(parent)
         self.function = function
         self.request = request
         self.cancel_requested = Event()
+        self.cancellation_grace_s = cancellation_grace_s
         self.value = None
         self.cancelled = False
         self.error: Optional[tuple[str, str]] = None
@@ -45,7 +48,7 @@ class _ProcessTask(QThread):
                 cancellation_sent = False
                 while not job.done():
                     if self.cancel_requested.is_set() and not cancellation_sent:
-                        job.cancel()
+                        job.cancel(grace_period=self.cancellation_grace_s)
                         cancellation_sent = True
                     progress = job.latest_progress()
                     if progress is not None and progress is not previous:
@@ -63,12 +66,14 @@ class _ProcessTask(QThread):
 
 
 class RunController(QObject):
-    """One active job, queued Qt notifications, and cooperative cancellation.
+    """One active job, queued Qt notifications, and bounded cancellation.
 
     Supply an importable function accepting (JobContext, request) and a plain,
     serializable request. The controller does not interpret parameters/results.
     Keep it alive until finished; window closing should request cancellation and
     wait asynchronously for the finished signal before destroying widgets.
+    Unresponsive jobs are terminated after cancellation_grace_s (default 5 s).
+    Cooperative partial results remain available; force-terminated jobs have none.
     """
 
     started = pyqtSignal()
@@ -78,8 +83,12 @@ class RunController(QObject):
     failed = pyqtSignal(str, str)
     finished = pyqtSignal()
 
-    def __init__(self, parent: Optional[QObject] = None) -> None:
+    def __init__(self, parent: Optional[QObject] = None, *,
+                 cancellation_grace_s: float = 5.0) -> None:
         super().__init__(parent)
+        if not isfinite(cancellation_grace_s) or cancellation_grace_s < 0:
+            raise ValueError("cancellation_grace_s must be finite and nonnegative")
+        self.cancellation_grace_s = cancellation_grace_s
         self._task: Optional[_ProcessTask] = None
 
     @property
@@ -89,7 +98,7 @@ class RunController(QObject):
     def start(self, function: Callable, request: object) -> None:
         if self.busy:
             raise RuntimeError("A calculation is already running")
-        task = _ProcessTask(function, request, self)
+        task = _ProcessTask(function, request, self, self.cancellation_grace_s)
         task.progress.connect(self._report_progress)
         task.finished.connect(self._complete)
         self._task = task

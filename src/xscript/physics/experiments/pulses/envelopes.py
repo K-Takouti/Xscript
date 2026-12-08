@@ -7,10 +7,10 @@ from math import isfinite, pi
 
 @dataclass(frozen=True)
 class SquarePulse:
-    start_s: float = field(metadata={"unit": "s"})
-    duration_s: float = field(metadata={"unit": "s"})
-    amplitude_rad_s: float = field(metadata={"unit": "rad/s"})
-    phase_rad: float = field(default=0.0, metadata={"unit": "rad"})
+    start_s: float = field(metadata={"label": "Start", "unit": "s"})
+    duration_s: float = field(metadata={"label": "Duration", "unit": "s"})
+    amplitude_rad_s: float = field(metadata={"label": "Amplitude", "unit": "rad/s"})
+    phase_rad: float = field(default=0.0, metadata={"label": "Phase", "unit": "rad"})
 
     def __post_init__(self):
         if not all(isfinite(x) for x in (
@@ -44,10 +44,6 @@ class PulseSequence:
     def duration_s(self) -> float:
         last = self.pulses[-1]
         return last.start_s + last.duration_s
-
-    @property
-    def max_step_s(self) -> float:
-        return min(p.duration_s for p in self.pulses) / 20
 
     def __call__(self, time_s: float) -> complex:
         return sum((pulse(time_s) for pulse in self.pulses), 0j)

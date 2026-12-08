@@ -7,11 +7,12 @@ never runs calculations on import. Recipes return plain arrays and metadata.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from math import isfinite, pi
 from numbers import Integral
 
 from .binding import ExperimentSnapshot, ModelBinding, ModelDefinition, RunView
+from .presentation import ModuleConnection, ModulePresentation, ModuleRole
 
 
 @dataclass(frozen=True)
@@ -41,12 +42,19 @@ class MotionSettings(RunSettings):
 
 @dataclass(frozen=True)
 class PulseRunSettings:
-    num_steps: int = 1000
-    save_every: int = 1
+    num_steps: int = field(default=1000, metadata={"label": "Observation intervals"})
+    save_every: int = field(default=1, metadata={"label": "Save every N intervals"})
+    steps_per_pulse: int = field(default=20, metadata={
+        "label": "Minimum integration steps per shortest pulse",
+        "description": "Caps the solver step at the shortest pulse duration divided by this value.",
+    })
 
     def __post_init__(self):
         # Duration comes from the physical sequence, not a second UI time setting.
         RunSettings(num_steps=self.num_steps, save_every=self.save_every)
+        if (isinstance(self.steps_per_pulse, bool)
+                or not isinstance(self.steps_per_pulse, Integral) or self.steps_per_pulse < 1):
+            raise ValueError("steps_per_pulse must be a positive integer")
 
 
 @dataclass(frozen=True)
@@ -105,47 +113,51 @@ def _simulation_view(result, title, series, y_label, settings):
     )
 
 
-def run_two_level(job, snapshot: ExperimentSnapshot) -> RunView:
-    from xscript.physics.models import two_level_qutip
-    from xscript.simulations import QutipConfig, qutip_run_sim
-
-    job.raise_if_cancelled()
-    settings = snapshot.settings
-    physical = snapshot.model
-    provenance = _provenance(snapshot, "run_two_level")
-    model = physical.adapt(two_level_qutip)
-    result = qutip_run_sim(
-        QutipConfig(
-            num_steps=settings.num_steps, dt_s=settings.duration_s / settings.num_steps,
-            save_every=settings.save_every, solver_options={"atol": 1e-10, "rtol": 1e-8},
-        ),
-        model, initial_state=model.states["ground"],
-        record=["population_g", "population_e"],
-        on_progress=job.report_progress, should_cancel=job.cancel_requested,
-        provenance=provenance,
-    )
-    return _simulation_view(result, "Two-level populations", {
+def _population_view(result, title, settings):
+    return _simulation_view(result, title, {
         "Ground": result.quantity_history["population_g"],
         "Excited": result.quantity_history["population_e"],
     }, "Population", settings)
 
 
+def run_two_level(job, snapshot: ExperimentSnapshot) -> RunView:
+    from xscript.physics.experiments import run_two_level_experiment
+    from xscript.simulations import QutipConfig
+
+    job.raise_if_cancelled()
+    settings = snapshot.settings
+    physical = snapshot.model
+    provenance = _provenance(snapshot, "run_two_level")
+    result = run_two_level_experiment(
+        physical,
+        QutipConfig(
+            num_steps=settings.num_steps, dt_s=settings.duration_s / settings.num_steps,
+            save_every=settings.save_every, solver_options={"atol": 1e-10, "rtol": 1e-8},
+        ),
+        on_progress=job.report_progress, should_cancel=job.cancel_requested,
+        provenance=provenance,
+    )
+    return _population_view(result, "Two-level populations", settings)
+
+
 def run_harmonic_trap(job, snapshot: ExperimentSnapshot) -> RunView:
-    from xscript.physics.models import harmonic_trap_verlet
-    from xscript.simulations import VerletConfig, verlet_run_sim
+    from xscript.physics.experiments import run_harmonic_experiment
+    from xscript.simulations import VerletConfig, VerletInitialState
 
     job.raise_if_cancelled()
     settings = snapshot.settings
     physical = snapshot.model
     provenance = _provenance(snapshot, "run_harmonic_trap")
-    result = verlet_run_sim(
+    result = run_harmonic_experiment(
+        physical,
         VerletConfig(
             num_steps=settings.num_steps, dt=settings.duration_s / settings.num_steps,
             num_points=1, save_every=settings.save_every,
         ),
-        physical.adapt(harmonic_trap_verlet),
-        position_fn=lambda index: physical.center_m + settings.initial_displacement_m,
-        velocity_fn=lambda index: 0.0, record="position",
+        initial_state=VerletInitialState(
+            positions=[physical.center_m + settings.initial_displacement_m], velocities=0.0,
+        ),
+        record="position",
         on_progress=job.report_progress, should_cancel=job.cancel_requested,
         provenance=provenance,
     )
@@ -156,18 +168,13 @@ def run_harmonic_trap(job, snapshot: ExperimentSnapshot) -> RunView:
 
 def run_tweezer_profile(job, snapshot: ExperimentSnapshot) -> RunView:
     import numpy as np
-    from xscript.devices import DeviceLaserGaussianElliptical
-    from xscript.simulations import SimulationProgress
-    from xscript.simulations import make_run_metadata
+    from xscript.simulations import SimulationProgress, make_run_metadata
 
     job.raise_if_cancelled()
     settings = snapshot.settings
     coordinates = np.linspace(-settings.extent_m, settings.extent_m, settings.num_samples)
-    axes = (coordinates, 0.0, 0.0) if isinstance(
-        snapshot.model.laser, DeviceLaserGaussianElliptical
-    ) else (coordinates, 0.0)
-    potential = snapshot.model.trap_potential_alkali(
-        axes, g_f=settings.g_f, m_f=settings.m_f
+    potential = snapshot.model.trap_potential_cartesian_j(
+        (coordinates, 0.0, 0.0), g_f=settings.g_f, m_f=settings.m_f
     )
     job.raise_if_cancelled()
     job.report_progress(SimulationProgress(1, 1, "completed"))
@@ -187,8 +194,12 @@ def default_models() -> tuple[ModelDefinition, ...]:
     from xscript.atoms import RB87
     from xscript.devices import DeviceLaserGaussian, DeviceOpticalTweezer
     from xscript.physics.models import HarmonicTrap, TwoLevelSystem
-    from xscript.physics.pulses import PulseSequence
+    from xscript.physics.experiments.pulses import PulseSequence
     from xscript.physics.experiments import default_laser_experiment
+
+    from .catalog import default_presentation
+
+    presentation = default_presentation()
 
     two_level = TwoLevelSystem(rabi_rad_s=2*pi*1e6, decay_rate_s=0.2e6, dephasing_rate_s=0.1e6)
     trap = HarmonicTrap(mass_kg=RB87.mass_kg, omega_rad_s=2*pi*1e3)
@@ -198,11 +209,15 @@ def default_models() -> tuple[ModelDefinition, ...]:
         ModelDefinition(
             "Two-level system",
             two_level, RunSettings(), run_two_level,
+            description="Explore driven populations in a two-level physical model.",
+            presentation=presentation,
         ),
         ModelDefinition(
             "Harmonic trap", trap,
             MotionSettings(duration_s=0.005, num_steps=5000, save_every=10),
             run_harmonic_trap,
+            description="Set the trap and initial displacement, then follow the classical motion.",
+            presentation=presentation,
         ),
         ModelDefinition(
             "Optical tweezer",
@@ -214,14 +229,36 @@ def default_models() -> tuple[ModelDefinition, ...]:
                 ),
             ),
             ProfileSettings(), run_tweezer_profile,
+            description="Inspect the atom and laser that make up an optical trapping setup.",
+            presentation=replace(presentation, connections=(
+                ModuleConnection("model.atom", "model", "atomic response"),
+                ModuleConnection("model.laser", "model", "trapping light"),
+            )),
         ),
         ModelDefinition(
             "Laser-driven atom", default_laser_experiment(),
             RunSettings(duration_s=1e-6), run_laser_atom,
+            description="Trace how a laser field and an atomic transition build a two-level model.",
+            presentation=replace(presentation, connections=(
+                ModuleConnection("model.laser", "model.attenuation", "electric field (V/m)"),
+                ModuleConnection("model.attenuation", "model", "transmitted field (V/m)"),
+                ModuleConnection("model.atom", "model", "atomic properties"),
+                ModuleConnection("model.transition", "model", "selected transition"),
+            )),
         ),
         ModelDefinition(
             "Ramsey pulses", pulsed,
             PulseRunSettings(), run_pulses,
+            description="Two physical pulses separated by free evolution drive the same model.",
+            presentation=replace(
+                presentation,
+                by_path={**presentation.by_path,
+                         "model.rabi_rad_s.pulses": ModulePresentation(
+                             ModuleRole.SEQUENCE, "Ordered pulses",
+                             "Edit each pulse in sequence order. Times are in seconds.",
+                         )},
+                connections=(ModuleConnection("model.rabi_rad_s", "model", "Rabi drive (rad/s)"),),
+            ),
         ),
     )
 
@@ -238,10 +275,7 @@ def run_laser_atom(job, snapshot):
                     save_every=settings.save_every),
         on_progress=job.report_progress, should_cancel=job.cancel_requested,
     )
-    return _simulation_view(result, "Laser-driven populations", {
-        "Ground": result.quantity_history["population_g"],
-        "Excited": result.quantity_history["population_e"],
-    }, "Population", settings)
+    return _population_view(result, "Laser-driven populations", settings)
 
 
 def run_pulses(job, snapshot):
@@ -251,10 +285,7 @@ def run_pulses(job, snapshot):
     settings = snapshot.settings
     result = run_pulse_experiment(
         snapshot.model, num_steps=settings.num_steps,
-        save_every=settings.save_every,
+        save_every=settings.save_every, steps_per_pulse=settings.steps_per_pulse,
         on_progress=job.report_progress, should_cancel=job.cancel_requested,
     )
-    return _simulation_view(result, "Pulse-driven populations", {
-        "Ground": result.quantity_history["population_g"],
-        "Excited": result.quantity_history["population_e"],
-    }, "Population", settings)
+    return _population_view(result, "Pulse-driven populations", settings)

@@ -187,3 +187,78 @@ def test_provenance_snapshots_are_independent():
     array[0] = 100
     np.testing.assert_array_equal(metadata["provenance"]["details"]["weights"], [1, 2])
     assert metadata["provenance"]["parameters"]["omega"]["unit"] == "Hz"
+
+
+def test_archive_selection_does_not_read_unselected_members(tmp_path, monkeypatch):
+    from zipfile import ZipFile
+
+    data = sample_archive()
+    data.quantity_history["unselected"] = np.zeros((2, 100))
+    path = save_run(data, tmp_path / "selection.npz")
+    opened = []
+    original = ZipFile.open
+
+    def track(self, name, *args, **kwargs):
+        opened.append(name)
+        return original(self, name, *args, **kwargs)
+
+    monkeypatch.setattr(ZipFile, "open", track)
+    loaded = load_run(path, quantities="amplitude")
+    assert set(loaded.quantity_history) == {"amplitude"}
+    assert "quantity_1.npy" not in opened
+    assert load_run(path, quantities=()).quantity_history == {}
+    with pytest.raises(ValueError, match="Unknown archived quantities"):
+        load_run(path, quantities=["missing"])
+
+
+def test_archive_can_be_streamed_to_readonly_memory_maps(tmp_path):
+    data = sample_archive()
+    path = save_run(data, tmp_path / "mapped.npz")
+    directory = tmp_path / "mapped"
+    loaded = load_run(path, mmap_directory=directory)
+    for array in (loaded.step_history, loaded.hist_time, loaded.quantity_history["amplitude"],
+                  loaded.metadata["backend"]["state"]):
+        assert isinstance(array, np.memmap)
+        assert not array.flags.writeable
+    np.testing.assert_array_equal(loaded.quantity_history["amplitude"],
+                                  data.quantity_history["amplitude"])
+    # Arrays remain usable after the ZIP reader is closed.
+    assert loaded.metadata["backend"]["state"][1, 1] == 4
+    with pytest.raises(FileExistsError):
+        load_run(path, mmap_directory=directory)
+
+
+def test_public_simulations_forward_commit_cadence_and_capture_it(tmp_path, monkeypatch):
+    from xscript.simulations import VerletConfig, VerletModel, verlet_run_sim
+
+    frames = []
+    original = _HistoryRecorder.flush
+
+    def track(self):
+        frames.append(self.count)
+        original(self)
+
+    monkeypatch.setattr(_HistoryRecorder, "flush", track)
+    result = verlet_run_sim(
+        VerletConfig(5, num_points=1, dt=0.1, save_every=1), VerletModel(),
+        position_fn=lambda i: 0.0, velocity_fn=lambda i: 1.0,
+        recording_directory=tmp_path / "run", checkpoint_interval=4,
+    )
+    assert frames == [4, 6]
+    assert result.metadata["storage"] == {"mode": "disk", "checkpoint_interval": 4}
+
+
+def test_quantum_recipe_forwards_recording_storage_options(tmp_path):
+    pytest.importorskip("qutip")
+    from xscript.physics.models import TwoLevelSystem
+    from xscript.physics.experiments import run_two_level_experiment
+    from xscript.simulations import QutipConfig
+
+    result = run_two_level_experiment(
+        TwoLevelSystem(1.0), QutipConfig(5, dt_s=0.1),
+        record="population_e", recording_directory=tmp_path / "quantum", checkpoint_interval=4,
+    )
+    assert isinstance(result.quantity_history["population_e"], np.memmap)
+    assert result.metadata["storage"]["checkpoint_interval"] == 4
+    manifest = json.loads((tmp_path / "quantum" / "checkpoints.json").read_text())
+    assert manifest["frames"] == 6

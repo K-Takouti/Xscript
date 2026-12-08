@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from numbers import Integral
+from numbers import Integral, Real
 from pathlib import Path
 from typing import Callable, Literal, Optional, Sequence, TypeVar, Union
 
 import numpy as np
+from numpy.typing import ArrayLike
 
 from xscript.physics import ModelAdapter, PhysicalModel
 from xscript.simulations.core import (
@@ -74,6 +75,109 @@ class VerletConfig(SimulationConfig):
             raise ValueError("method must be 'velocity_verlet' or 'midpoint'")
 
 
+# ----------------------------------- Initial preparation
+def _preparation_array(values: ArrayLike, name: str) -> np.ndarray:
+    array = np.asarray(values)
+    if array.dtype.kind not in "iuf":
+        raise TypeError(f"{name} must contain real numbers")
+    array = np.array(array, dtype=float, copy=True)
+    if array.ndim == 0:
+        array = array.reshape(1, 1)
+    elif array.ndim == 1:
+        array = array[:, None]
+    if array.ndim != 2 or 0 in array.shape:
+        raise ValueError(
+            f"{name} must be a scalar, a nonempty 1D list, or a (points, dimensions) array"
+        )
+    if not np.all(np.isfinite(array)):
+        raise ValueError(f"{name} must contain only finite values")
+    return array
+
+
+@dataclass(frozen=True, init=False, eq=False)
+class VerletInitialState:
+    """Particle preparation, independent of the model and integration method.
+
+    ``positions`` is a scalar for one 1D particle, a 1D array for multiple 1D
+    particles, or a (num_points, dimensions) array. For one 3D particle use
+    ``[[x, y, z]]``. ``velocities`` must have the same shape, or be a scalar
+    applied to every coordinate (explicitly use 0.0 for particles at rest).
+    Units follow the model: meters and meters/second for bundled physical models.
+
+    Inputs are copied into read-only 2D arrays. Each run takes fresh copies;
+    this object describes preparation, not a mutable runtime state or restart.
+    Particle count must match ``VerletConfig.num_points``.
+    """
+
+    positions: np.ndarray
+    velocities: np.ndarray
+
+    def __init__(self, positions: ArrayLike, velocities: ArrayLike) -> None:
+        scalar_velocity = np.asarray(velocities).ndim == 0
+        positions = _preparation_array(positions, "positions")
+        velocities = _preparation_array(velocities, "velocities")
+        if scalar_velocity:
+            velocities = np.full(positions.shape, velocities.item())
+        if velocities.shape != positions.shape:
+            raise ValueError("velocities must match positions.shape, or be a scalar")
+        positions.flags.writeable = False
+        velocities.flags.writeable = False
+        object.__setattr__(self, "positions", positions)
+        object.__setattr__(self, "velocities", velocities)
+
+    def __reduce__(self):
+        # Reconstruct through validation so serialized preparations stay read-only.
+        return type(self), (self.positions, self.velocities)
+
+    @property
+    def num_points(self) -> int:
+        return self.positions.shape[0]
+
+    @property
+    def dimensions(self) -> int:
+        return self.positions.shape[1]
+
+    @classmethod
+    def gaussian(
+        cls,
+        num_points: int,
+        *,
+        position_std: float,
+        velocity_std: float,
+        position_mean: float = 0.0,
+        velocity_mean: float = 0.0,
+        dimensions: int = 1,
+        seed: Optional[int] = None,
+    ) -> VerletInitialState:
+        """Sample independent Gaussian coordinates once, when this is called.
+
+        All axes use the supplied scalar means and standard deviations; no
+        temperature, correlations or equilibrium distribution is inferred.
+        Use velocity_std=0.0 and velocity_mean=0.0 to prepare particles at rest.
+        Reusing the object reuses the samples. A seed reproduces the preparation
+        without changing NumPy's global random state. For other distributions,
+        generate arrays yourself and pass them to the constructor.
+        """
+        for name, value in (("num_points", num_points), ("dimensions", dimensions)):
+            if isinstance(value, (bool, np.bool_)) or not isinstance(value, Integral):
+                raise TypeError(f"{name} must be an integer")
+            if value <= 0:
+                raise ValueError(f"{name} must be positive")
+        for name, value in (("position_std", position_std), ("velocity_std", velocity_std),
+                            ("position_mean", position_mean), ("velocity_mean", velocity_mean)):
+            if (isinstance(value, (bool, np.bool_))
+                    or not isinstance(value, Real) or not np.isfinite(value)):
+                raise ValueError(f"{name} must be a finite real scalar")
+        if position_std < 0 or velocity_std < 0:
+            raise ValueError("position_std and velocity_std must be nonnegative")
+        rng = np.random.default_rng(seed)
+        shape = (num_points, dimensions)
+        return cls(
+            positions=rng.normal(position_mean, position_std, size=shape),
+            velocities=rng.normal(velocity_mean, velocity_std, size=shape),
+        )
+
+
 # ----------------------------------- State
 @dataclass
 class VerletState(SimulationState):
@@ -109,7 +213,8 @@ VerletAction = Union[VerletActionFunction, SimulationConditional]
 class VerletModel:
     """Inputs for a Velocity-Verlet simulation.
 
-    Initializers may be supplied here or at run time. Existing direct models can
+    Prefer VerletInitialState at run time for preparation. Legacy initializer
+    callbacks may be supplied here or at run time. Existing direct models can
     also supply quantities, actions and stopping conditions; run arguments add
     to those selections. Physical-model adapters can supply just accelerations.
     """
@@ -272,11 +377,9 @@ def _acceleration_values(
         raise ValueError("acceleration must contain only finite values")
 
     try:
-        return np.array(
-            np.broadcast_to(array, target_shape),
-            dtype=float,
-            copy=True,
-        )
+        # The accumulator owns its data; a second copy of every force output
+        # is unnecessary. Broadcasting is a read-only view.
+        return np.broadcast_to(array, target_shape)
     except ValueError as exc:
         raise ValueError(
             "acceleration must return a value broadcastable to "
@@ -318,19 +421,26 @@ def _evaluate_accelerations(
     state: VerletState,
     time: float,
 ) -> np.ndarray:
-    total = np.zeros_like(state.positions, dtype=float)
     active = state.active
 
     if not np.any(active):
-        return total
+        return np.zeros_like(state.positions, dtype=float)
 
     # Acceleration functions see only particles still participating in the
     # simulation. This prevents escaped particles from affecting interactions.
+    all_active = bool(np.all(active))
+    selection = slice(None) if all_active else active
+
+    def readonly(array):
+        view = array.view()
+        view.flags.writeable = False
+        return view
+
     active_state = VerletState(
-        active=np.ones(np.count_nonzero(active), dtype=bool),
-        positions=state.positions[active],
-        velocities=state.velocities[active],
-        accelerations=state.accelerations[active],
+        active=readonly(active if all_active else np.ones(np.count_nonzero(active), dtype=bool)),
+        positions=readonly(state.positions[selection]),
+        velocities=readonly(state.velocities[selection]),
+        accelerations=readonly(state.accelerations[selection]),
     )
 
     active_total = np.zeros_like(active_state.positions, dtype=float)
@@ -342,6 +452,9 @@ def _evaluate_accelerations(
             time,
         )
 
+    if all_active:
+        return active_total
+    total = np.zeros_like(state.positions, dtype=float)
     total[active] = active_total
     return total
 
@@ -372,13 +485,41 @@ def _init_state(
     model: VerletModel,
     config: VerletConfig,
     *,
+    initial_state: Optional[VerletInitialState] = None,
     position_fn: Optional[VerletInitialFunction] = None,
     velocity_fn: Optional[VerletInitialFunction] = None,
 ) -> VerletState:
+    if initial_state is not None:
+        if not isinstance(initial_state, VerletInitialState):
+            raise TypeError("initial_state must be a VerletInitialState")
+        if position_fn is not None or velocity_fn is not None:
+            raise ValueError("Use initial_state or position_fn/velocity_fn, not both")
+        if initial_state.num_points != config.num_points:
+            raise ValueError("initial_state.num_points must match config.num_points")
+        # Explicit preparation replaces both legacy model initializers.
+        positions = initial_state.positions.copy()
+        velocities = initial_state.velocities.copy()
+    else:
+        positions, velocities = _legacy_initial_arrays(model, config, position_fn, velocity_fn)
+
+    state = VerletState(
+        active=np.ones(config.num_points, dtype=bool),
+        positions=positions,
+        velocities=velocities,
+        accelerations=np.zeros_like(positions, dtype=float),
+    )
+    state.accelerations = _evaluate_accelerations(model.accelerations, state, 0.0)
+    return state
+
+
+def _legacy_initial_arrays(model, config, position_fn, velocity_fn):
     position_fn = model.position_fn if position_fn is None else position_fn
     velocity_fn = model.velocity_fn if velocity_fn is None else velocity_fn
     if position_fn is None or velocity_fn is None:
-        raise ValueError("Supply position_fn and velocity_fn on the VerletModel or in verlet_run_sim")
+        raise ValueError(
+            "Supply initial_state=VerletInitialState(positions=..., velocities=...), "
+            "or both position_fn and velocity_fn on the model or at run time"
+        )
 
     positions = np.stack([
         _initial_vector(position_fn, index, "position_fn")
@@ -396,20 +537,7 @@ def _init_state(
             "with matching dimensions"
         )
 
-    state = VerletState(
-        active=np.ones(config.num_points, dtype=bool),
-        positions=positions,
-        velocities=velocities,
-        accelerations=np.zeros_like(positions, dtype=float),
-    )
-
-    state.accelerations = _evaluate_accelerations(
-        model.accelerations,
-        state,
-        0.0,
-    )
-
-    return state
+    return positions, velocities
 
 
 # ----------------------------------- Stepper
@@ -429,14 +557,15 @@ class VerletStepperVelocity:
         if not np.any(active):
             return
 
+        selection = slice(None) if np.all(active) else active
         dt = _verlet_config(context).dt
         time = _verlet_time(context)
 
-        state.velocities[active] += (
-            0.5 * state.accelerations[active] * dt
+        state.velocities[selection] += (
+            0.5 * state.accelerations[selection] * dt
         )
 
-        state.positions[active] += state.velocities[active] * dt
+        state.positions[selection] += state.velocities[selection] * dt
 
         new_accelerations = _evaluate_accelerations(
             self.accelerations,
@@ -444,11 +573,11 @@ class VerletStepperVelocity:
             time,
         )
 
-        state.velocities[active] += (
-            0.5 * new_accelerations[active] * dt
+        state.velocities[selection] += (
+            0.5 * new_accelerations[selection] * dt
         )
 
-        state.accelerations[active] = new_accelerations[active]
+        state.accelerations[selection] = new_accelerations[selection]
         state.accelerations[~active] = 0.0
 
 
@@ -466,14 +595,15 @@ class VerletStepperMidpoint:
         active = state.active
         if not np.any(active):
             return
+        selection = slice(None) if np.all(active) else active
         dt = _verlet_config(context).dt
         time = _verlet_time(context)
         midpoint = _copy_state(state)
-        midpoint.positions[active] += 0.5 * dt * state.velocities[active]
-        midpoint.velocities[active] += 0.5 * dt * state.accelerations[active]
+        midpoint.positions[selection] += 0.5 * dt * state.velocities[selection]
+        midpoint.velocities[selection] += 0.5 * dt * state.accelerations[selection]
         acceleration = _evaluate_accelerations(self.accelerations, midpoint, time - 0.5 * dt)
-        state.positions[active] += dt * midpoint.velocities[active]
-        state.velocities[active] += dt * acceleration[active]
+        state.positions[selection] += dt * midpoint.velocities[selection]
+        state.velocities[selection] += dt * acceleration[selection]
         state.accelerations = _evaluate_accelerations(self.accelerations, state, time)
 
 
@@ -579,6 +709,7 @@ def verlet_run_sim(
     config: VerletConfig,
     model: VerletModel,
     *,
+    initial_state: Optional[VerletInitialState] = None,
     position_fn: Optional[VerletInitialFunction] = None,
     velocity_fn: Optional[VerletInitialFunction] = None,
     record: Union[str, Sequence[str]] = ("position", "velocity", "escaped"),
@@ -590,9 +721,15 @@ def verlet_run_sim(
     progress_interval_s: float = 0.1,
     provenance: Optional[RunProvenance] = None,
     recording_directory: Optional[Union[str, Path]] = None,
+    checkpoint_interval: int = 1,
     recording: Optional[RecordingPolicy] = None,
 ) -> VerletResult:
     """Run a direct or adapted model through the shared SimulationRunner.
+
+    Supply ``initial_state=VerletInitialState(positions=..., velocities=...)``.
+    It works with either integration method and overrides both model initializers.
+    Combining it with run-time position_fn/velocity_fn is an error. Initial
+    accelerations are computed from the model; all particles start active at t=0.
 
     Run-time initializers override those on the model when supplied. Quantities,
     actions and stopping conditions extend those on the model. In each category,
@@ -607,7 +744,8 @@ def verlet_run_sim(
     shared RecordingPolicy; its condition receives (state, context). Known
     schedules preallocate storage; event/change schedules grow as needed.
     Use method='midpoint' in the configuration for velocity-dependent
-    accelerations such as damping.
+    accelerations such as damping. checkpoint_interval sets disk commit cadence
+    in saved frames (default 1), without changing which observations are selected.
     """
     automatic_quantities = {
         "position": verlet_quantity("position", _position),
@@ -623,7 +761,8 @@ def verlet_run_sim(
     if len(names) != len(set(names)):
         raise ValueError("Quantity names must be unique")
     state = _init_state(
-        model, config, position_fn=position_fn, velocity_fn=velocity_fn
+        model, config, initial_state=initial_state,
+        position_fn=position_fn, velocity_fn=velocity_fn,
     )
     stepper_type = (
         VerletStepperMidpoint if config.method == "midpoint" else VerletStepperVelocity
@@ -644,6 +783,8 @@ def verlet_run_sim(
             "stop_conditions": [*model.stop_conditions, *stop_conditions],
         },
         recording=recording_policy,
+        storage={"mode": "disk" if recording_directory is not None else "ram",
+                 "checkpoint_interval": checkpoint_interval},
     )
 
     runner = SimulationRunner(
@@ -667,6 +808,7 @@ def verlet_run_sim(
         should_cancel=should_cancel,
         progress_interval_s=progress_interval_s,
         recording_directory=recording_directory,
+        checkpoint_interval=checkpoint_interval,
     )
 
     return VerletResult(
@@ -683,6 +825,7 @@ def verlet_run_sim(
 __all__ = [
     "VerletAdapter",
     "VerletConfig",
+    "VerletInitialState",
     "VerletModel",
     "VerletResult",
     "VerletState",

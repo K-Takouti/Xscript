@@ -1,0 +1,69 @@
+name: Tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.os }} / Python ${{ matrix.python }} / ${{ matrix.profile }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            python: "3.9"
+            profile: base
+            extras: dev
+          - os: ubuntu-latest
+            python: "3.11"
+            profile: full
+            extras: dev,qutip,gui,arc
+          - os: ubuntu-latest
+            python: "3.13"
+            profile: full
+            extras: dev,qutip,gui,arc
+          - os: windows-latest
+            python: "3.11"
+            profile: full
+            extras: dev,qutip,gui,arc
+    env:
+      QT_QPA_PLATFORM: offscreen
+      MPLBACKEND: Agg
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+      - name: Install Qt system libraries
+        if: runner.os == 'Linux' && matrix.profile == 'full'
+        run: sudo apt-get update && sudo apt-get install -y libegl1 libopengl0
+      - name: Install package and selected extras
+        run: python -m pip install ".[${{ matrix.extras }}]"
+      - name: Check Python errors and unused code
+        run: python -m ruff check --select E9,F401,F63,F7,F811,F82,F841 src tests
+      - name: Verify installed optional runtimes
+        if: matrix.profile == 'full'
+        run: python -c "import qutip, arc; from PyQt6 import QtCore"
+      - name: Verify base installation stays independent
+        if: matrix.profile == 'base'
+        run: python -c "import importlib.util; assert all(importlib.util.find_spec(m) is None for m in ('qutip', 'arc', 'PyQt6'))"
+      - name: Run scientific, storage, execution, and GUI tests
+        run: python -m pytest -q
+      - name: Build distribution artifacts
+        if: matrix.os == 'ubuntu-latest' && matrix.python == '3.11'
+        run: python -m build
+      - name: Validate distribution metadata
+        if: matrix.os == 'ubuntu-latest' && matrix.python == '3.11'
+        run: python -m twine check dist/*

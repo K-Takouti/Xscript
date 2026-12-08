@@ -1,4 +1,28 @@
-# Simulation recording refactor
+# Simulations
+
+## Initial preparation
+
+Public imports include `VerletInitialState` and `QutipInitialState`, alongside
+their corresponding configs and models. Both runners accept `initial_state=`.
+Preparation belongs to the simulation family, not to the integration method.
+
+- `VerletInitialState(positions=..., velocities=...)` accepts arrays or lists;
+  a scalar velocity applies to every coordinate. A flat position list means
+  multiple 1D particles; nested rows mean multiple coordinates per particle.
+  `.gaussian(num_points, position_std=..., velocity_std=..., seed=...)` creates
+  independent samples once. The configuration must match `initial_state.num_points`.
+- `QutipInitialState(state=...)` accepts a model state name or native QuTiP
+  ket/density matrix. Native `Qobj` run arguments remain supported.
+
+Constructors copy inputs, and runs use fresh copies. Classical model initializers
+remain compatible, but combining an initial-state object with run-time initializer
+callbacks is rejected. Named quantum preparation does not import QuTiP until used.
+Initial arrays/states are captured by the existing metadata/archive path.
+
+See the root README and `examples/simulations` for scripts. Run preparation tests
+with `python -m pytest -q tests/simulations/test_initial_state.py`.
+
+## Recording
 
 Public recording imports come from `xscript.simulations`; `__init__.py` exports
 `RunParameter`, `RunProvenance`, `make_run_metadata`, `RecordedSimulation`,
@@ -10,9 +34,18 @@ Public recording imports come from `xscript.simulations`; `__init__.py` exports
 
 Run the tests from the project root using `python -m pytest -q tests/simulations/test_recording.py` (requires NumPy and pytest).
 
-Disk checkpoints default to once per frame (backward compatible). To reduce I/O, pass `checkpoint_interval=10` to `_HistoryRecorder`; the last up-to-9 frames may then be lost if the process crashes before `finish()` or `flush()`.
+Disk checkpoints default to once per saved frame. Pass `checkpoint_interval=10`
+to `qutip_run_sim`, `verlet_run_sim`, or a shared experiment recipe to commit
+every ten saved frames. Completion and cooperative cancellation commit the final
+partial batch. A process crash may lose up to nine uncommitted frames. This
+storage setting is independent of scientific observation/recording selection.
+Inspect `result.metadata["storage"]` for the actual mode and cadence.
 
-Example: `_HistoryRecorder(capacity=0, directory="my_run", max_capacity=1000, checkpoint_interval=10)`.
+`load_run(path, quantities=["energy"])` reads selected histories.
+`load_run(path, mmap_directory="new-view-directory")` streams NPZ members into
+NPY files using bounded memory and returns read-only memory maps. Keep the
+caller-owned directory while using the arrays; slice/decimate before plotting.
+Metadata arrays are also mapped. The portable NPZ schema remains unchanged.
 
 ## Compatibility notes
 

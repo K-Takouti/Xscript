@@ -158,7 +158,7 @@ def fit_model(
         func,
         x,
         y,
-        p0=initial_parameters,
+        initial_parameters,
         *args,
         **kwargs,
     )
@@ -209,8 +209,8 @@ def fit_sine(
     return fit_model(
         x,
         y,
-        func=func_sine,
-        initial_parameters=initial_parameters,
+        func_sine,
+        initial_parameters,
         *args,
         **kwargs,
     )
@@ -235,8 +235,8 @@ def fit_cosine(
     return fit_model(
         x,
         y,
-        func=func_cosine,
-        initial_parameters=initial_parameters,
+        func_cosine,
+        initial_parameters,
         *args,
         **kwargs,
     )
@@ -264,8 +264,8 @@ def fit_lorentzian(
     return fit_model(
         x,
         y,
-        func=func_lorentzian,
-        initial_parameters=initial_parameters,
+        func_lorentzian,
+        initial_parameters,
         *args,
         **kwargs,
     )
@@ -290,8 +290,8 @@ def fit_gaussian(
     return fit_model(
         x,
         y,
-        func=func_gaussian,
-        initial_parameters=initial_parameters,
+        func_gaussian,
+        initial_parameters,
         *args,
         **kwargs,
     )

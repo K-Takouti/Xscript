@@ -67,6 +67,7 @@ def make_run_metadata(
     provenance: Optional[RunProvenance] = None,
     callbacks: Optional[Mapping[str, object]] = None,
     recording: object = None,
+    storage: Optional[Mapping[str, object]] = None,
 ) -> dict:
     """Snapshot inputs prior to execution and record actual backend settings."""
     versions = {"xscript": __version__, "python": platform.python_version()}
@@ -83,6 +84,7 @@ def make_run_metadata(
         "preparation": _snapshot(preparation),
         "callbacks": _snapshot(callbacks or {}),
         "recording": _snapshot(recording),
+        "storage": _snapshot(storage or {}),
         "versions": versions,
     }
 

@@ -9,11 +9,12 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from math import isfinite
 from numbers import Complex, Real
-from typing import TYPE_CHECKING, Callable, Union
+from typing import TYPE_CHECKING, Callable, ClassVar, Union
 
 from xscript.backends.qutip import QutipAdapter
 from xscript.constants import HBAR
 from xscript.physics.base_model import PhysicalModel
+from xscript.physics.conventions import DetuningConvention
 
 if TYPE_CHECKING:
     from xscript.atoms import MatrixElement
@@ -33,6 +34,7 @@ class TwoLevelSystem(PhysicalModel):
     decay_rate_s / 2 + dephasing_rate_s. Motion and other levels are omitted.
     """
 
+    detuning_convention: ClassVar[DetuningConvention] = DetuningConvention.ATOM_MINUS_LASER
     rabi_rad_s: Union[complex, Callable[[float], complex]] = field(metadata={"unit": "rad/s"})
     detuning_rad_s: float = field(default=0.0, metadata={"unit": "rad/s"})
     decay_rate_s: float = field(default=0.0, metadata={"unit": "1/s"})

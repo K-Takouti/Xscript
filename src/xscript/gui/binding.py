@@ -16,6 +16,8 @@ from enum import Enum
 from numbers import Complex, Integral, Real
 from typing import Callable, ClassVar, Literal, Mapping, Optional, get_args, get_origin, get_type_hints
 
+from .presentation import PresentationCatalog
+
 
 @dataclass(frozen=True)
 class ExperimentSnapshot:
@@ -28,13 +30,16 @@ class ModelDefinition:
     """One independent model tab; runner(job_context, snapshot) is optional.
 
     Supply initialized objects, not guessed defaults. A runner must be importable
-    by spawned processes and return RunView. No per-field widget/signal code is needed.
+    by spawned processes and return RunView. Optional presentation metadata describes
+    roles and connections without affecting snapshots. No widget/signal code is needed.
     """
 
     title: str
     model: object
     settings: object = None
     runner: Optional[Callable] = None
+    description: str = ""
+    presentation: PresentationCatalog = field(default_factory=PresentationCatalog)
 
 
 @dataclass(frozen=True)
@@ -68,6 +73,54 @@ class Parameter:
 
 class BindingError(ValueError):
     """An invalid input, with its path through the object hierarchy."""
+
+
+def _validate_tree(value: object) -> None:
+    """Reject editable aliases/cycles; class constants and private caches are excluded.
+
+    A shared component needs an explicit reference model, which this tree editor
+    does not implement. Equal but separately constructed components are allowed.
+    """
+    seen = {}
+    ancestors = set()
+
+    def visit(item, path, editable=True):
+        dataclass_instance = is_dataclass(item) and not isinstance(item, type)
+        if not dataclass_instance and not isinstance(item, (list, tuple, Mapping)):
+            return
+        identity = id(item)
+        if identity in ancestors:
+            raise BindingError(f"{path or 'request'}: cyclic component references are unsupported")
+        # Immutable, read-only references may legitimately occur more than once
+        # (atomic class constants, for example). Editable aliases are ambiguous.
+        if dataclass_instance:
+            previous = seen.get(identity)
+            if previous is not None and (editable or previous[1]):
+                raise BindingError(
+                    f"{path or 'request'}: shared editable component also appears at "
+                    f"{previous[0]}; use independent component values"
+                )
+            seen[identity] = (path or "request", editable)
+        ancestors.add(identity)
+        try:
+            if dataclass_instance:
+                for descriptor in fields(item):
+                    if descriptor.name.startswith("_"):
+                        continue
+                    child_path = f"{path}.{descriptor.name}" if path else descriptor.name
+                    visit(getattr(item, descriptor.name), child_path,
+                          editable and descriptor.init
+                          and not descriptor.metadata.get("readonly", False))
+            elif isinstance(item, Mapping):
+                for key, child in item.items():
+                    visit(child, f"{path}.{key}", False)
+            else:
+                for index, child in enumerate(item):
+                    visit(child, f"{path}.{index}", editable)
+        finally:
+            ancestors.remove(identity)
+
+    visit(value, "")
 
 
 def _label(name: str, metadata: Mapping) -> str:
@@ -200,13 +253,14 @@ class ModelBinding:
     Scalar fields use their native model units. Nested dataclasses become groups;
     enums/literals become choices; optional scalars can be unset. Public ClassVar
     values and non-init fields are read-only. Properties/private caches are not
-    inspected. Callables, arrays, mappings and cyclic references are preserved
-    as read-only values instead of guessing an editor or relationship.
+    inspected. Callables, arrays and mappings are read-only. Shared editable
+    dataclasses and cycles are rejected rather than silently duplicating inputs.
     """
 
     def __init__(self, value: object, title: str = "Parameters") -> None:
         if not is_dataclass(value) or isinstance(value, type):
             raise TypeError("ModelBinding requires an initialized dataclass instance")
+        _validate_tree(value)
         self.root = _describe(value, title, "")
         self.parameters = {}
 

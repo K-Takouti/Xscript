@@ -1,3 +1,4 @@
+from xscript.convert import *
 from xscript.tools import report_value
 from xscript.atoms.species.rb85 import RB85
 from xscript.devices.device_laser import * 
@@ -85,6 +86,6 @@ for mf in (-2, -1, 0, +1, +2):
         f"mF={mf:+d}: "
         f"U(F=2)={u_f2_j:.6e} J, "
         f"U(F=3)={u_f3_j:.6e} J, "
-        f"delta_nu={delta_nu_hz / 1e3:+.6f} kHz"
+        f"delta_nu={ convert_hz_to_khz(delta_nu_hz):+.6f} kHz"
     )
 

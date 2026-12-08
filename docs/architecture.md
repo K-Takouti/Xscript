@@ -7,14 +7,15 @@ and assumptions; the framework does not impose a level count or Hamiltonian.
 xscript/
     physics/
         base_model.py         PhysicalModel, ModelAdapter and PhysicalExperiment contracts
-        pulses.py             physical square pulses and sequences
         models/               reusable physical models
             optics.py         scalar optical attenuation
             two_level.py      two-level physics and its optional QuTiP conversion
             harmonic_trap.py  classical harmonic trap and its Verlet conversion
         experiments/          physical compositions and shared run recipes
             laser_driven_atom.py  atom + laser + attenuation -> TwoLevelSystem
-            pulse_sequence.py     run a physical pulse-driven TwoLevelSystem
+            pulses/               pulse-based experiments and drive envelopes
+                envelopes.py      physical square pulses and sequences
+                sequence.py       run a physical pulse-driven TwoLevelSystem
     backends/
         arc/                  external atomic-property calculations
         qutip/
@@ -34,7 +35,10 @@ xscript/
         __init__.py           lazy optional application entry point
         __main__.py           python -m xscript.gui launcher with spawn guard
         binding.py            Qt-free inspection, snapshots and frontend contracts
-        forms.py              generated PyQt6 editors and change signals
+        presentation.py       Qt-free module roles, descriptions and connection contracts
+        forms.py              generated navigation, module cards, editors and signals
+        theme.py              shared Qt styling by module role
+        catalog.py            presentation descriptions for bundled physical objects
         app.py                generic tabs, results and window lifecycle
         controller.py         Qt signals and process-job coordination
         recipes.py            supplied model objects and Xscript run recipes
@@ -56,12 +60,62 @@ that are not simulations.
 
 The public imports from `xscript.simulations` remain available. Earlier imports
 from `xscript.simulations.base_simulation`, `.recording`, `.records`, `.qutip`, and `.verlet`
-are compatibility aliases registered in the package's `__init__.py`; they refer
-to the same modules and classes without duplicate implementation files. New code
+retain their original class identities. Shared paths are aliases registered in
+`__init__.py`; two small compatibility shims load the concrete implementations
+only when their historical module paths are used. New code
 uses the package API for public recording names, `recorder` for the private history
 helper, and `implementations.qutip` or `implementations.verlet` for concrete solvers.
 The recording aliases point to the package API; internal modules import the
 underlying implementations directly to avoid circular imports.
+
+`physics.models` and the concrete simulation exports load on demand. Importing
+`OpticalAttenuation` does not load either simulator; importing shared simulation
+machinery does not load concrete implementations. Fresh-interpreter tests enforce
+these boundaries and historical pickle/import resolution.
+
+## Composition contracts
+
+Components provide physical inputs and capabilities. Models own equations and
+approximations. Experiments validate connections and construct models. Run recipes
+choose preparation, numerical configuration, recording and stopping. GUI code
+renders inputs and results and supplies execution callbacks.
+
+`LaserDrivenAtom` requires an explicit transition polarization matching the
+laser's pure spherical polarization, and checks supplied nuclear-spin labels
+against the selected species. Validation runs during construction and again
+before building a model, since device objects can be mutable. Mixed polarization,
+coordinate rotations and multichannel couplings require a richer physical model;
+the scalar-field recipe does not silently infer them.
+
+`physics.conventions.DetuningConvention` makes frequency signs explicit.
+`detuning_hz` and `detuning_rad_s` take transition and laser frequencies in Hz
+and default to `ATOM_MINUS_LASER`, matching `TwoLevelSystem`. MOT methods retain
+their historical `LASER_MINUS_ATOM` default; pass
+`convention=DetuningConvention.ATOM_MINUS_LASER` when connecting to the two-level
+model. Changing units alone never changes a sign convention.
+
+New spatial consumers use `DeviceLaser.intensity_cartesian_w_m2(x,y,z)` and
+`intensity_gradient_cartesian_w_m3(x,y,z)` in beam-frame meters, with the focus
+at the origin. Broadcastable arrays are supported. Smooth profiles may supply
+`intensity_curvature_cartesian_m_inv2`, the negative normalized diagonal intensity
+Hessian at a stationary focus in principal axes. Tweezer potentials, forces and
+trap frequencies use these capabilities. Profiles without a capability raise
+`NotImplementedError` when it is requested. Legacy Gaussian native-coordinate
+methods remain available; the workbench uses the common Cartesian interface.
+
+`physics.experiments.run_two_level_experiment` and `run_harmonic_experiment`
+are frontend-independent recipes returning scientific results. The laser and
+pulse recipes reuse the quantum path. The GUI delegates to these recipes and
+adapts their results to `RunView`. A classical model builder supplies forces;
+preparation and run behavior are supplied at run time. The older `VerletModel`
+preparation/actions/recording fields remain supported for existing scripts.
+
+The current editor represents a tree of independent component values. It rejects
+shared editable dataclasses and cycles with the conflicting paths, including
+aliases between editable and read-only branches. Equal independent objects and
+shared read-only constants remain supported. An actual shared-equipment graph
+will need explicit component identifiers, references and invalidation semantics;
+presentation links alone do not create those semantics.
 
 ## QuTiP responsibilities
 
@@ -203,7 +257,9 @@ The harmonic-trap example follows the corresponding classical path:
 HarmonicTrap(mass_kg, omega_rad_s, center_m)
     -> trap.adapt(harmonic_trap_verlet)
 VerletModel(accelerations=...)
-    -> verlet_run_sim(position_fn=..., velocity_fn=..., quantities=...)
+    + VerletInitialState(positions=..., velocities=...)
+    + VerletConfig(...)
+    -> verlet_run_sim(initial_state=..., quantities=...)
 VerletResult
 ```
 
@@ -212,10 +268,30 @@ potential. Its builder supplies a(x) = -omega²(x-center); it rejects simulation
 states with more than one position coordinate per particle. It does not describe
 internal quantum states, and `TwoLevelSystem` does not have a Verlet adapter.
 
+Preparation is a simulation-family contract, independent of the stepping method.
+`VerletInitialState` supplies positions and velocities for either classical
+integrator; `QutipInitialState` supplies a model state name or native ket/density
+matrix. Each family validates and translates its preparation when constructing
+its runtime state. No shared base class, registration system or stepper-specific
+factory is needed. A future family can add its own typed preparation and accept
+it through `initial_state=` without extending the shared runner.
+
+This follows the separation between state and numerical method in
+[SciPy's solve_ivp](https://docs.scipy.org/doc/scipy/reference/generated/scipy.integrate.solve_ivp.html)
+and between initial quantum state and solver options in
+[QuTiP](https://qutip.readthedocs.io/en/stable/apidoc/solver.html).
+Preparation contains physical initial data, not derived accelerations, active
+particle flags, worker handles or recorder settings. The classical runner computes
+accelerations from the model at t=0. Quantum preparation belongs to start_time_s.
+The run owns mutable copies; metadata captures the actual initial arrays/state
+using the existing archive schema. These preparation objects are not restart files.
+
 The existing direct Verlet workflow is preserved. Initializers can be set on
 `VerletModel` as before or passed to `verlet_run_sim`, where supplied initializers
-take precedence. Both must be available; the runner does not silently choose an
-initial position or velocity. Run-time quantities, actions and stopping conditions
+take precedence. Both must be available when no initial-state object is supplied.
+An explicit `VerletInitialState` replaces both model initializers and cannot be
+combined with run-time callbacks. The runner does not silently choose an initial
+position or velocity. Run-time quantities, actions and stopping conditions
 extend the corresponding model entries, with model entries first. Position,
 velocity and escape status are recorded by default; `record` selects a subset,
 and `record=()` disables these built-ins. Quantity names must be unique.
@@ -228,8 +304,8 @@ method is not symplectic. Acceleration callbacks are deterministic and read-only
 random kicks belong to once-per-step actions, not to integrator evaluations.
 
 See `examples/simulations/verlet/harmonic_trap.py` for preparation and energy
-recording, and `examples/simulations/verlet/harmonic_osci.py` for the existing
-direct callback-composition workflow. These examples do not couple classical
+recording, and `examples/simulations/verlet/harmonic_osci.py` for a custom
+deterministic acceleration with velocity-dependent damping. These examples do not couple classical
 motion to quantum evolution or synchronize two solvers.
 
 ## Run control and execution
@@ -248,29 +324,33 @@ means `completed`, user stopping conditions mean `stopped`, and cancellation mea
 `cancelled`. At a checkpoint cancellation takes precedence over other stop reasons.
 Exceptions propagate; a failed step does not pretend to be a completed run.
 
-`execution.ProcessWorker` uses a standard-library process executor, a local pipe
-per job for cancellation, and a manager for bounded progress queues. Pipe polling
-avoids a manager RPC at each numerical checkpoint. Parent endpoints are closed
-when the future finishes; child endpoints are closed when the callable exits.
-It imports no physics, simulation, or GUI
-modules. Its default spawn context does not change the application's global start
-method. A task may be an ordinary importable function or accept `JobContext` first
-when submitted with `with_context=True`. Backend objects and closures are built
-inside the task from serializable inputs. Progress is bounded to one pending value.
+`execution.ProcessWorker` schedules a dedicated spawned process for each job
+through a bounded `ThreadPoolExecutor`. A multiprocessing event carries
+cancellation; a pipe carries progress, errors and results. Progress payloads are
+limited to 64 KiB and the parent retains the latest received value. Synchronous
+pipe delivery applies backpressure if a producer outpaces the reader. No manager
+process or persistent process pool is used. It imports no physics, simulation or
+GUI modules, and does not change the application's global process start method.
+A task may be an ordinary importable function or accept `JobContext` first when
+submitted with `with_context=True`. Backend objects and closures are constructed
+inside the task from serializable inputs. Batch short calculations: reusing a
+ProcessWorker does not remove per-job process startup.
 
 Its ordered `map` consumes inputs lazily and limits pending jobs. Parameter-grid
 construction and batching remain in `tools/tools_scan.py`; that module delegates
 execution to the existing worker. This keeps physics and scan-specific data out
-of the executor. Map/scan cancellation requests cancellation of submitted jobs;
-ordinary callables already executing must finish their current batch.
+of the executor. Closing a map requests cancellation of submitted jobs and
+escalates after a one-second grace period if they have not finished.
 
 Worker status describes execution of the callable. A returned partial simulation
 is a completed job whose result says `cancelled`. Queued cancellation and a raised
 `JobCancelled` have no result. Errors and serialization failures are exposed by the
-job's future. Shutdown waits for active jobs and optionally requests cancellation;
-uncooperative functions cannot be forcibly interrupted through this API. The
-optional desktop controller polls these handles off the UI thread and delivers
-notifications to the main Qt event loop.
+job's future. `job.cancel(grace_period=...)` escalates to terminating that job;
+`force_cancel()` terminates it immediately. `shutdown(cancel=True)` defaults to
+a five-second cooperative grace period, then terminates remaining jobs. Forced
+termination has no result and cannot promise a final disk commit. The desktop
+controller uses a configurable five-second grace period and delivers notifications
+through the main Qt event loop while process management stays off that thread.
 
 ## Desktop GUI boundary
 
@@ -285,15 +365,25 @@ The initial division is deliberately small:
 - `binding.py` uses only the standard library. `ModelBinding` inspects initialized
   dataclasses into parameter descriptions, parses edits, and rebuilds snapshots
   with `dataclasses.replace`. Existing constructors validate each nested object.
-  `ModelDefinition` supplies a tab title, model, optional settings, and optional
-  runner. `ExperimentSnapshot` and `RunView` are frontend-independent data contracts
-  containing model/settings inputs and display results.
-- `forms.py` translates parameter descriptions into Qt editors. It automatically
-  connects each editor's change signal to its dotted field path. Nested dataclasses
-  and fixed-length sequences of dataclasses become expandable groups;
-  enums/literals become choices; optional scalars can
+  `ModelDefinition` supplies a tab title, model, optional settings, optional
+  runner, description and presentation catalog. `ExperimentSnapshot` and `RunView`
+  are frontend-independent data contracts containing model/settings inputs and display results.
+- `presentation.py` uses only the standard library. `PresentationCatalog` supplies
+  optional `ModulePresentation` defaults by Python type (including inheritance),
+  overrides by binding path, and explicit `ModuleConnection` descriptions. Paths
+  must refer to existing modules. Unknown dataclasses receive a generic component
+  presentation without registration. Connections document the recipe and never
+  run calculations or imply a coupling that reflection cannot establish.
+- `forms.py` translates parameter descriptions into a searchable module tree and
+  detail pages with role badges, cards, parent links and parameter editors. It
+  automatically connects each editor's change signal to its dotted field path.
+  Nested dataclasses and fixed-length sequences become navigable modules;
+  repeated sibling types include field names and sequence entries are numbered.
+  All pages share one validated snapshot; an invalid scalar reveals its module.
+  Enums/literals become choices; optional scalars can
   be unset. Numerical text editors accept scientific notation without rounding
   tiny physical values to zero. No model-specific widgets or field lists live here.
+  `theme.py` styles semantic roles rather than individual physics classes.
 - `app.py` owns tabs, displayed status and figure lifecycle. It accepts a sequence
   of ModelDefinition objects and knows no model classes, parameters or equations.
   Each tab retains its own draft and result; edits invalidate only that result.
@@ -307,18 +397,23 @@ The initial division is deliberately small:
   Worker functions receive validated model/settings snapshots and return RunView
   with plain arrays/metadata. Native backend objects never cross into the frontend,
   so receiving a quantum result does not load QuTiP or plotting in the GUI process.
+- `catalog.py` supplies role and description defaults for the bundled models,
+  instruments, experiments and atomic inputs. Recipes add their connections and
+  path overrides. These choices do not leak into the generic renderer or physical
+  base classes; new applications can supply their own catalogs.
 
 Dataclass field metadata can supply `label`, `unit`, `description` and `readonly`; it contains
 no Qt types and remains optional. Without metadata, names and native values are
 used directly. Reflection does not infer a different unit or physical coupling.
 Public ClassVar data (including atomic constants) and non-init fields are read-only.
 Private fields/backend caches and properties are not traversed or evaluated.
-Arrays, mappings, ordinary callables and cyclic references have read-only displays.
+Arrays, mappings and ordinary callables have read-only displays. Cycles and
+shared editable components are rejected as described in Composition contracts.
 Callable dataclasses such as `PulseSequence` expose their declared fields. Sequence
 length is fixed for now; add/remove controls, custom editors, and mutable shared
 object graphs are future extensions.
 
-An atom/device group appears only when the supplied object actually contains that
+An atom/device module appears only when the supplied object actually contains that
 relationship. The optical-tweezer example demonstrates this with its existing
 `atom` and `laser` fields. The binding does not invent an atom for TwoLevelSystem,
 whose current inputs are already reduced physical parameters. Available species
@@ -329,14 +424,15 @@ The controller's coordinator thread owns ProcessWorker startup, polling and
 shutdown; CPU work remains in the spawned process. This keeps both calculation
 and process-management waits out of the GUI event loop. Widgets and plotting are
 used only on the main thread. Each run currently gets one worker, which is closed
-before the controller announces completion. Worker-pool reuse is a future decision
-to make from representative profiling, rather than a second execution framework.
+before the controller announces completion. Each job has process startup cost;
+batch scans before considering a separate reusable-process execution policy.
 
 Inputs are disabled while a job is active. Editing them afterwards invalidates
 the plot action; figures already opened keep their original data and labels.
 Running cancellation retains partial results when supplied by the simulation.
-Window closing requests cancellation and postpones destruction until the job and
-worker have exited. After an external event-loop exit, a final cleanup wait keeps
+Window closing requests bounded cancellation and postpones destruction until the
+job and worker have exited, escalating if the calculation does not cooperate.
+After an external event-loop exit, a final cleanup wait keeps
 a running coordinator thread from being destroyed prematurely.
 
 To add another model, pass an initialized dataclass through ModelDefinition;
@@ -369,7 +465,11 @@ replacement path for RAM and NPY files. It checks stable shapes, and finished RA
 arrays are trimmed in place.
 Supplying `recording_directory` uses memory-mapped NPY buffers in a new directory;
 `checkpoints.json` identifies the valid frame count and quantity filenames after
-each save. All buffers are flushed before that manifest is replaced. These are
+each commit. Public run functions accept `checkpoint_interval` (saved frames,
+default 1), independent of the scientific recording schedule. Completion and
+cooperative cancellation flush pending frames; a process crash can lose up to
+`checkpoint_interval - 1` uncommitted frames. The mode and cadence are captured
+in `metadata["storage"]`. All buffers are flushed before the manifest is replaced. These are
 working histories, not a second archive format or a resumable solver checkpoint.
 `save_run` remains the portable export with metadata and physical times.
 
@@ -383,6 +483,15 @@ physical parameters from arbitrary operators or closures is deliberately avoided
 
 `save_run` writes an atomic NPZ file containing numerical histories and a versioned
 JSON manifest. `load_run` disables pickle and returns a data-only `SimulationArchive`.
+Use `quantities="population_e"` or a sequence of names to load selected histories;
+`quantities=()` retains only steps, time and metadata. To bound loading memory,
+pass a new `mmap_directory`: selected NPY members, including metadata arrays,
+are streamed from NPZ with a 1 MiB copy buffer and opened as read-only memory maps.
+The directory is caller-owned and must remain while the arrays are in use.
+It also retains any extracted files if subsequent validation fails. This avoids
+changing the archive format or eagerly copying a complete history into RAM.
+Display large arrays through slices/decimated views; loading is not a guarantee
+that arbitrary downstream analysis or plotting fits in memory.
 Metadata snapshots detach arrays and dataclasses from their live inputs; opaque
 Python objects are marked as references that were not serialized. Dense preparation
 arrays use NPZ storage; JSON describes their locations and complex scalar values.
@@ -416,16 +525,44 @@ recording. This keeps the base interface small and usable without a solver.
 
 `TwoLevelSystem` also accepts a deterministic Rabi-frequency callable. Its builder
 uses native QuTiP coefficients with conjugate forward/reverse couplings.
-`physics/pulses.py` describes a single channel of ordered, non-overlapping square
+`physics/experiments/pulses/envelopes.py` describes a single channel of ordered, non-overlapping square
 pulses. It depends only on the standard library and has no hardware or GUI imports.
-`physics/experiments/pulse_sequence.py` runs such a model, deriving the duration
-and solver step bound from its pulses. Ramsey remains an example of this recipe.
+`physics/experiments/pulses/sequence.py` runs such a model, deriving the duration
+from its pulses. The run's `steps_per_pulse` setting bounds the solver step by the
+shortest pulse duration divided by that setting (default 20). Numerical resolution
+belongs to the recipe, rather than a `max_step_s` property on the physical sequence.
+Ramsey remains an example of this recipe. The continuous laser-driven atom stays
+outside this pulse-specific package.
+
+Earlier `physics.pulses` and `physics.experiments.pulse_sequence` imports are module
+aliases, retaining class identity and old pickle lookup paths without forwarding
+implementation files at the physics root. The experiment package loads the laser
+composition lazily, so importing base contracts or pulse envelopes does not load
+NumPy, Qt or optional backends. New examples and provenance use the canonical paths.
 
 There is no general experiment graph, stage scheduler or coupled-model engine.
 Future compositions can first use explicit Python construction steps; introduce
 a shared sequence contract only after concrete experiments establish its needs.
 Calibration sources, parameter override/resolution, unit-selection machinery and
 voltage-program compilation were removed from the former top-level `experiments`
-package. Revisit them through the [deferred-work TODOs](TODO.md).
+package. Revisit them through the [deferred-work TODOs](../TODO).
 
-See the [experimental workflow guide](experimental-workflows.md) for examples.
+See [Composition contracts](#composition-contracts) and the runnable scripts under
+[`examples/simulations`](../examples/simulations) for the current workflows.
+
+## Regression protection
+
+The tests cover analytic Rabi dynamics, phase-sensitive detuning, decay/dephasing,
+trace and positivity, classical convergence and energy bounds, escaped-particle
+semantics, beam gradients and curvature, composition validation, recording-policy
+behavior, archive selection/mapping, optional imports, worker failure/cancellation,
+and offscreen GUI execution. Force callbacks receive read-only array views; actions
+remain the explicit state-mutation mechanism. The all-active classical path uses
+array views instead of repeated Boolean-index copies.
+
+The GitHub Actions workflow tests a Python 3.9 base installation, full optional
+runtimes on Linux with Python 3.11/3.13, and Windows with Python 3.11. It also checks
+fatal Python errors and builds/validates distribution metadata. Optional backend
+tests skip locally when that dependency is absent; full CI jobs verify the runtimes
+are installed before testing. Physics reference-data auditing and experimental
+agreement remain separate from software regression tests.

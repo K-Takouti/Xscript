@@ -143,13 +143,13 @@ def report_value(
         # Preserve the original handling of all string arguments.
         if is_info and isinstance(item, str):
             if last_is_title:
-                print(f"# ------------------------------------ ")
+                print("# ------------------------------------ ")
                 print(f" {item.strip()}")
-                print(f"# ------------------------------------")
+                print("# ------------------------------------")
             else:
-                print(f"\n# ------------------------------------ ")
+                print("\n# ------------------------------------ ")
                 print(f" {item.strip()}")
-                print(f"# ------------------------------------")
+                print("# ------------------------------------")
             continue
 
         last_is_title = False
@@ -189,7 +189,7 @@ def report_value(
             f"{unit}"
         )
 
-    print(f"\n# ------------------ END ------------------\n")
+    print("\n# ------------------ END ------------------\n")
 
 # -------------------------------------------------
 

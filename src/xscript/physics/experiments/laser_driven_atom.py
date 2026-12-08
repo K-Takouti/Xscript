@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from ..base_model import PhysicalExperiment
+from ..conventions import detuning_rad_s
 from ..models import TwoLevelSystem
 
 if TYPE_CHECKING:
@@ -23,16 +24,37 @@ class LaserDrivenAtom(PhysicalExperiment[TwoLevelSystem]):
     laser: DeviceLaserGaussian
     attenuation: OpticalAttenuation
 
-    def build_model(self) -> TwoLevelSystem:
-        from xscript.convert import convert_ev_to_hz, convert_hz_to_rad_s
-        from xscript.physics.models import TwoLevelSystem
+    def __post_init__(self) -> None:
+        self._validate_connections()
 
+    def _validate_connections(self) -> None:
+        from xscript.atoms.models import AtomicTransition
+
+        if not isinstance(self.transition, AtomicTransition):
+            raise TypeError("transition must be an AtomicTransition")
+        q = self.transition.q
+        if q is None or isinstance(q, bool) or q not in (-1, 0, 1):
+            raise ValueError("transition.q must select a pure polarization: -1, 0, or +1")
+        laser_q = self.laser.q
+        if laser_q is None or isinstance(laser_q, bool) or laser_q != q:
+            raise ValueError("laser.polarization must match transition.q for this single-channel model")
+        nuclear_spin = getattr(self.atom, "I", None)
+        for name in ("initial", "final"):
+            level = getattr(self.transition, name)
+            if level.I is not None and nuclear_spin is not None and level.I != nuclear_spin:
+                raise ValueError(f"transition.{name}.I must match the selected atom's nuclear spin")
+
+    def build_model(self) -> TwoLevelSystem:
+        from xscript.convert import convert_ev_to_hz
+
+        # Devices can be mutable; revalidate immediately before using their values.
+        self._validate_connections()
         transition_hz = convert_ev_to_hz(self.atom.energy_transition_ev(self.transition))
         matrix_element = self.atom.dipole_matrix_element(self.transition)
         field_v_m = self.attenuation.transmit_field(self.laser.electric_field_amplitude_v_m)
         return TwoLevelSystem.from_field(
             matrix_element=matrix_element, electric_field_v_m=field_v_m,
-            detuning_rad_s=convert_hz_to_rad_s(transition_hz - self.laser.frequency_hz),
+            detuning_rad_s=detuning_rad_s(transition_hz, self.laser.frequency_hz),
         )
 
 
@@ -58,27 +80,34 @@ def default_laser_experiment() -> LaserDrivenAtom:
 
 def run_laser_experiment(
     experiment: LaserDrivenAtom, config,
-    *, on_progress=None, should_cancel=None,
+    *, on_progress=None, should_cancel=None, **run_options,
 ):
-    from xscript.physics.models import two_level_qutip
-    from xscript.simulations import RunParameter, RunProvenance, qutip_run_sim
+    """Build validated inputs, record their sources, and run a two-level experiment.
+
+    Additional preparation/recording/storage choices are forwarded to
+    run_two_level_experiment; callers may select a different initial state.
+    """
+    from xscript.simulations import RunParameter, RunProvenance
+    from .runs import run_two_level_experiment
 
     physical = experiment.build_model()
-    model = physical.adapt(two_level_qutip)
+    backend = getattr(experiment.atom, "backend", None)
+    source = str(backend) if backend is not None else type(experiment.atom).__qualname__
     parameters = {
-        "rabi_rad_s": RunParameter(physical.rabi_rad_s, "rad/s", "ARC dipole + laser field"),
-        "detuning_rad_s": RunParameter(physical.detuning_rad_s, "rad/s", "ARC + laser frequency"),
+        "rabi_rad_s": RunParameter(physical.rabi_rad_s, "rad/s", f"{source} dipole + laser field"),
+        "detuning_rad_s": RunParameter(physical.detuning_rad_s, "rad/s", f"{source} + laser frequency"),
         "decay_rate_s": RunParameter(physical.decay_rate_s, "1/s", "coherent-model assumption"),
         "dephasing_rate_s": RunParameter(physical.dephasing_rate_s, "1/s", "coherent-model assumption"),
     }
     inputs = {
         "atom_type": f"{type(experiment.atom).__module__}.{type(experiment.atom).__qualname__}",
+        "atomic_backend": source,
+        "detuning_convention": physical.detuning_convention.value,
         "transition": experiment.transition, "laser": experiment.laser,
         "attenuation": experiment.attenuation,
     }
-    return qutip_run_sim(
-        config, model, initial_state=model.states["ground"],
-        record=["population_g", "population_e"], on_progress=on_progress,
+    return run_two_level_experiment(
+        physical, config, on_progress=on_progress,
         should_cancel=should_cancel,
         provenance=RunProvenance(
             model="LaserDrivenAtom -> TwoLevelSystem", parameters=parameters,
@@ -86,5 +115,6 @@ def run_laser_experiment(
             details={"inputs": inputs},
             notes="Selected two-level transition; other levels and motion are omitted.",
         ),
+        **run_options,
     )
 

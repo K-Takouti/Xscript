@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Protocol, Union
+from typing import TYPE_CHECKING, Optional, Protocol, Sequence, Union
+from zipfile import ZipFile
 
 import numpy as np
 
@@ -61,7 +63,7 @@ def _decode_metadata(value: object, archive) -> object:
         return value
     kind = value.get("kind")
     if kind == "array":
-        return archive[value["key"]].copy()
+        return archive[value["key"]]
     if kind == "mapping":
         return {key: _decode_metadata(item, archive) for key, item in value["items"].items()}
     if kind == "list":
@@ -152,26 +154,85 @@ def save_run(
     return path
 
 
-def load_run(path: Union[str, Path]) -> SimulationArchive:
-    """Load numerical arrays safely, never allowing pickle-based objects."""
-    with np.load(path, allow_pickle=False) as archive:
+class _ArchiveReader:
+    """Read selected NPY members; optionally stream them to disk before mapping."""
+
+    def __init__(self, archive: ZipFile, directory: Optional[Union[str, Path]]) -> None:
+        self.archive = archive
+        self.directory = None if directory is None else Path(directory)
+        self.arrays: dict[str, np.ndarray] = {}
+        if self.directory is not None:
+            self.directory.mkdir(parents=True, exist_ok=False)
+
+    def __getitem__(self, key: str) -> np.ndarray:
+        if not isinstance(key, str):
+            raise ValueError("Archive array keys must be strings")
+        if key in self.arrays:
+            return self.arrays[key]
+        with self.archive.open(f"{key}.npy") as member:
+            if self.directory is None or key == "manifest":
+                array = np.load(member, allow_pickle=False)
+            else:
+                # Never use an archive member name as a filesystem path. A fixed
+                # buffer bounds decompression memory even for very large arrays.
+                destination = self.directory / f"array_{len(self.arrays)}.npy"
+                with destination.open("xb") as output:
+                    shutil.copyfileobj(member, output, length=1024 * 1024)
+                array = np.load(destination, mmap_mode="r", allow_pickle=False)
+        if not isinstance(array, np.ndarray):
+            raise ValueError("Archive members must be NPY arrays")
+        self.arrays[key] = array
+        return array
+
+
+def load_run(
+    path: Union[str, Path],
+    *,
+    quantities: Optional[Union[str, Sequence[str]]] = None,
+    mmap_directory: Optional[Union[str, Path]] = None,
+) -> SimulationArchive:
+    """Load selected histories without pickle or redundant full-array copies.
+
+    quantities=None loads all histories; a name or sequence selects a subset,
+    and () loads only steps, times and metadata. Unknown names fail explicitly.
+    Metadata arrays are always retained.
+
+    NPZ members cannot be mapped in place. Supply a NEW mmap_directory to stream
+    selected numerical members into NPY files and return read-only memory maps.
+    This bounds extraction memory without changing the portable archive format.
+    Keep the directory while using the arrays; its lifetime/cleanup belongs to
+    the caller. Extracted files also remain if a later archive validation fails.
+    """
+    with ZipFile(path) as zipped:
+        archive = _ArchiveReader(zipped, mmap_directory)
         manifest = json.loads(str(archive["manifest"].item()))
         if manifest.get("schema_version") != 1:
             raise ValueError("Unsupported simulation archive schema")
         _validate_completion(manifest["steps_completed"], manifest["finish_reason"])
+        available = manifest["quantities"]
+        if not isinstance(available, dict) or any(not isinstance(name, str) for name in available):
+            raise ValueError("Archive quantity names must form a mapping")
+        names = tuple(available) if quantities is None else (
+            (quantities,) if isinstance(quantities, str) else tuple(quantities)
+        )
+        if any(not isinstance(name, str) for name in names):
+            raise TypeError("quantities must contain names")
+        unknown = set(names) - available.keys()
+        if unknown:
+            raise ValueError(f"Unknown archived quantities: {sorted(unknown)}")
         metadata = _decode_metadata(manifest["metadata"], archive)
         if not isinstance(metadata, dict):
             raise ValueError("Simulation metadata must be a mapping")
-        steps = archive["steps"].copy()
-        times = archive["time"].copy()
-        quantities = {
-            name: archive[key].copy() for name, key in manifest["quantities"].items()
+        steps = archive["steps"]
+        times = archive["time"]
+        histories = {
+            name: archive[available[name]] for name in names
         }
-        _validate_histories(steps, times, quantities)
+        _validate_histories(steps, times, histories)
         return SimulationArchive(
             step_history=steps,
             hist_time=times,
-            quantity_history=quantities,
+            quantity_history=histories,
             steps_completed=manifest["steps_completed"],
             finish_reason=manifest["finish_reason"],
             metadata=metadata,

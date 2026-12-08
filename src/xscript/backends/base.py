@@ -2,7 +2,7 @@ from __future__ import annotations
 from typing import Protocol, TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from xscript.atoms.models import AtomicLevel, AtomicTransition, MatrixElement, MatrixElementKind
+    from xscript.atoms.models import AtomicLevel, AtomicTransition, MatrixElement
 
 
 class AtomBackend(Protocol):
