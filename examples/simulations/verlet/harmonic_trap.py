@@ -6,9 +6,9 @@ Histories stay in memory; this example does not write files.
 
 import numpy as np
 
-from xscript.atoms import RB85
+from xscript.physics.atoms import RB85
 from xscript.physics.models import HarmonicTrap, harmonic_trap_verlet
-from xscript.simulations import VerletConfig, VerletInitialState, verlet_quantity, verlet_run_sim
+from xscript.runtime.simulations import VerletConfig, VerletInitialState, verlet_quantity, verlet_run_sim
 from xscript.tools import plot_line, plot_show
 
 

@@ -6,6 +6,33 @@ Xscript is a Python toolkit that simplifies writing physics scripts.
 
 **Goal:** Instead of switching between unrelated Python libraries, describe your physical system directly and let Xscript handle the underlying calculations.
 
+## Package organization
+
+Implementation code has four homes:
+
+| Package | What belongs here |
+| --- | --- |
+| [`xscript.physics`](src/xscript/physics) | Atoms and atomic providers, devices, models, experiments, constants, unit conversions and physical conventions. |
+| [`xscript.runtime`](src/xscript/runtime) | Simulation configs and initial states, numerical integration, recording, archives, solver integrations and process workers. |
+| [`xscript.application`](src/xscript/application) | The optional desktop GUI, its presentation metadata, controllers and application recipes. |
+| [`xscript.tools`](src/xscript/tools) | General fitting, plotting, mathematics, signals, random sampling, scans and file helpers. |
+
+For example:
+
+```python
+from xscript.physics.atoms import RB85
+from xscript.physics.models import HarmonicTrap
+from xscript.runtime.simulations import VerletConfig, VerletInitialState
+from xscript.tools import plot_line
+```
+
+Historical imports such as `xscript.atoms`, `xscript.simulations`, and `xscript.gui`
+still work through compatibility files. Those files contain no implementation;
+new code belongs in the four areas above. Atomic-property providers live under
+`physics.atoms.backends`, while numerical solver integrations live under
+`runtime.backends`. Tests mirror the implementation areas.
+See the [source guide](src/xscript/README.md) for where to add new functionality.
+
 ---
 
 ## Installation
@@ -50,7 +77,7 @@ For a local checkout, install the GUI and the optional QuTiP backend for quantum
 
 ```bash
 python -m pip install -e ".[gui,qutip]"
-python -m xscript.gui
+python -m xscript.application.gui
 ```
 
 The installed launcher is also available as `xscript-gui`. Use the same Python
@@ -89,7 +116,7 @@ See the [composition contracts](docs/architecture.md#composition-contracts).
 Progress and errors appear in the window. Closing during a run cancels it and waits
 asynchronously for worker shutdown; other windows remain responsive.
 
-The desktop code lives in [src/xscript/gui](src/xscript/gui): `binding.py` inspects
+The desktop code lives in [src/xscript/application/gui](src/xscript/application/gui): `binding.py` inspects
 dataclasses without Qt; `presentation.py` describes module roles and connections;
 `forms.py` generates navigation, cards, editors and change signals; `app.py` manages
 tabs and results; `controller.py` manages jobs; and `catalog.py` / `recipes.py`
@@ -99,8 +126,8 @@ describe and connect the supplied examples. See the
 Any initialized dataclass model can be displayed without writing widget code:
 
 ```python
-from xscript.gui.app import run
-from xscript.gui.binding import ModelDefinition
+from xscript.application.gui.app import run
+from xscript.application.gui.binding import ModelDefinition
 from xscript.physics.models import OpticalAttenuation
 
 if __name__ == "__main__":
@@ -119,7 +146,7 @@ Optional `ModelDefinition.presentation` metadata can describe a module without
 changing its physics class or writing widget code:
 
 ```python
-from xscript.gui.presentation import ModulePresentation, ModuleRole, PresentationCatalog
+from xscript.application.gui.presentation import ModulePresentation, ModuleRole, PresentationCatalog
 
 presentation = PresentationCatalog(by_type={
     OpticalAttenuation: ModulePresentation(
@@ -168,7 +195,7 @@ Physical constants should be easy to recognize, easy to read, and easy to inspec
 Xscript uses clear uppercase names and includes descriptions, values, and units that appear when you hover over a constant in your editor.
 
 ```python
-from xscript.constants import C, HBAR, K_B
+from xscript.physics.constants import C, HBAR, K_B
 ```
 
 ![Hovering over HBAR shows its value, units, and description](docs/images/constants-hover.png)
@@ -182,7 +209,7 @@ Physics scripts constantly jump between wavelengths, frequencies, energies, temp
 Instead of remembering conversion factors or rewriting the same expressions, start typing `convert_` and let your editor show the available functions.
 
 ```python
-from xscript.convert import *
+from xscript.physics.units import *
 
 frequency_hz = convert_nm_to_hz(780.0)
 energy_ev = convert_hz_to_ev(frequency_hz)
@@ -256,7 +283,7 @@ python examples/tools/signals.py
 Define an atom once, then access its physical properties, transitions, quantum states, and atomic calculations through one consistent interface.
 
 ```python
-from xscript.atoms import AtomicTransition, RB85,RB87
+from xscript.physics.atoms import AtomicTransition, RB85,RB87
 
 atom = RB85()
 
@@ -338,7 +365,7 @@ atom.lifetime_s(excited)
 Instead of scattering laser parameters across unrelated variables, define the instrument once:
 
 ```python
-from xscript.devices import DeviceLaserGaussian
+from xscript.physics.devices import DeviceLaserGaussian
 
 laser = DeviceLaserGaussian(
     name="Optical tweezer",
@@ -381,7 +408,7 @@ radial_gradient, axial_gradient = (
 Build an optical tweezer from the physical objects you already defined:
 
 ```python
-from xscript.devices import DeviceOpticalTweezer
+from xscript.physics.devices import DeviceOpticalTweezer
 
 tweezer = DeviceOpticalTweezer(
     laser=laser,
@@ -422,7 +449,7 @@ are needed for ordinary runs.
 ```python
 from math import pi
 from xscript.physics.models import HarmonicTrap, harmonic_trap_verlet
-from xscript.simulations import VerletConfig, VerletInitialState, verlet_run_sim
+from xscript.runtime.simulations import VerletConfig, VerletInitialState, verlet_run_sim
 
 trap = HarmonicTrap(mass_kg=1.40999344065e-25, omega_rad_s=2 * pi * 1e3)
 model = trap.adapt(harmonic_trap_verlet)
@@ -459,7 +486,7 @@ The same preparation works with either `velocity_verlet` or `midpoint`.
 QuTiP uses the same run argument with its own preparation type:
 
 ```python
-from xscript.simulations import QutipInitialState
+from xscript.runtime.simulations import QutipInitialState
 
 initial_state = QutipInitialState(state="ground")  # Name from model.states.
 # Or: QutipInitialState(state=my_ket_or_density_matrix)
@@ -544,7 +571,7 @@ differential-equation solvers. The damped oscillator example uses this separatio
 
 ### Run QuTiP with the simulation framework
 
-`xscript.simulations.implementations.qutip` connects QuTiP evolution to the existing
+`xscript.runtime.simulations.implementations.qutip` connects QuTiP evolution to the existing
 `SimulationRunner`. The backend's `QutipModel` holds a Hamiltonian, optional
 collapse operators (`c_ops`), and optional named states and observables. Choose
 the initial state, recorded quantities, and stopping conditions when running it:
@@ -617,13 +644,13 @@ python examples/simulations/qutip/two_level_system.py
 
 ### Choose when to record
 
-Both run functions accept the same `RecordingPolicy` from `xscript.simulations`.
+Both run functions accept the same `RecordingPolicy` from `xscript.runtime.simulations`.
 `record` and `quantities` choose **what** to store; `recording` chooses **when**.
 Omitting `recording` preserves `config.save_every`. An explicit policy replaces
 that setting, and any of its criteria can request a save:
 
 ```python
-from xscript.simulations import RecordingPolicy
+from xscript.runtime.simulations import RecordingPolicy
 
 periodic = RecordingPolicy(every=10)
 explicit = RecordingPolicy(steps=[1, 5, 20, 100])
@@ -669,7 +696,7 @@ synchronous. For example, with the two-level model above:
 
 ```python
 from threading import Event
-from xscript.simulations import SimulationProgress
+from xscript.runtime.simulations import SimulationProgress
 
 cancel_event = Event()  # Another thread or UI can call cancel_event.set().
 
@@ -693,10 +720,10 @@ native solver call already in progress. Progress starts at zero and ends with a
 finish reason; an immediately finished run emits one terminal update. Callbacks
 run in the execution thread/process and must not mutate simulation state.
 
-`xscript.execution.ProcessWorker` supports ordinary functions as well as simulations:
+`xscript.runtime.execution.ProcessWorker` supports ordinary functions as well as simulations:
 
 ```python
-from xscript.execution import ProcessWorker
+from xscript.runtime.execution import ProcessWorker
 
 if __name__ == "__main__":
     with ProcessWorker() as worker:
@@ -755,7 +782,7 @@ stores the value actually used, its unit, and its source (`manual`, `measurement
 `ARC`, `derived`, or a specific description). For example:
 
 ```python
-from xscript.simulations import RunParameter, RunProvenance, save_run, load_run
+from xscript.runtime.simulations import RunParameter, RunProvenance, save_run, load_run
 
 provenance = RunProvenance(
     model="TwoLevelSystem",
@@ -879,7 +906,7 @@ Subclass `PhysicalModel` in your own code and choose the fields your system need
 The base class supplies `model.adapt(adapter)`; it prescribes no physical
 parameters, number of levels, or mathematical approximations.
 
-`ModelAdapter` defines the conversion interface. `xscript.backends.qutip` provides
+`ModelAdapter` defines the conversion interface. `xscript.runtime.backends.qutip` provides
 `QutipAdapter`, which accepts a named builder function returning a `QutipModel`.
 The builder defines the mathematical translation into a Hamiltonian, optional
 collapse operators, and available states and observables. It does not choose
@@ -947,45 +974,45 @@ arguments from the earlier interface have moved to `qutip_run_sim`.
 
 ## Package structure
 
-- `xscript.convert`: Unit conversion functions.
-- `xscript.constants`: Physical and mathematical constants.
-- `xscript.atoms`: Atomic species, levels, transitions, and matrix elements.
+- `xscript.physics.units`: Unit conversion functions.
+- `xscript.physics.constants`: Physical and mathematical constants.
+- `xscript.physics.atoms`: Atomic species, levels, transitions, and matrix elements.
 - `xscript.backends`: External-library integrations, grouped under `arc` and `qutip`.
-- `xscript.devices`: Lasers, optical tweezers, and laboratory devices.
+- `xscript.physics.devices`: Lasers, optical tweezers, and laboratory devices.
 - `xscript.physics`: Physical-model and adapter base classes; reusable models in `physics.models`.
 - `xscript.physics.experiments.pulses`: Pulse-based run recipes and physical drive envelopes.
 - `xscript.physics.experiments`: Physical experiment compositions and shared run recipes.
-- `xscript.simulations`: Public simulation API, shared run control in `core.py`, and recording in `recorder.py`, `provenance.py`, and `archive.py`.
-- `xscript.simulations.implementations`: Concrete simulations, grouped into `qutip.py` and `verlet.py`.
-- `xscript.execution`: Process jobs, progress delivery, and cooperative cancellation.
-- `xscript.gui`: Optional PyQt6 application, generated controls, and frontend bindings.
+- `xscript.runtime.simulations`: Public simulation API, shared run control in `core.py`, and recording in `recorder.py`, `provenance.py`, and `archive.py`.
+- `xscript.runtime.simulations.implementations`: Concrete simulations, grouped into `qutip.py` and `verlet.py`.
+- `xscript.runtime.execution`: Process jobs, progress delivery, and cooperative cancellation.
+- `xscript.application.gui`: Optional PyQt6 application, generated controls, and frontend bindings.
 - `xscript.tools`: Plotting, fitting, analysis, validation, and mathematical helpers.
 
-Public imports from `xscript.simulations`, including `VerletConfig` and
-`verlet_run_sim`, remain unchanged. Earlier module paths (`simulations.verlet`,
-`simulations.qutip`, `simulations.base_simulation`, `simulations.recording`, and `simulations.records`)
-remain compatibility aliases. New implementation-specific imports use
-`xscript.simulations.implementations.verlet` or `.qutip`.
+New code imports `VerletConfig`, `verlet_run_sim` and the other public names from
+`xscript.runtime.simulations`. The historical `xscript.simulations` package exports
+the same objects. Its earlier `.verlet`, `.qutip`, `.base_simulation`, `.recording`
+and `.records` module paths remain supported. New implementation-specific imports use
+`xscript.runtime.simulations.implementations.verlet` or `.qutip`.
 
 ## Backend architecture
 
-`backends/arc` implements atomic-property calculations. Its existing registry
+`physics/atoms/backends/arc` implements atomic-property calculations. Its existing registry
 continues to select implementations for atomic species; it does not select
 simulation solvers. The old `backends.backend_arc` import remains an alias.
 
-`backends/qutip/adapters.py` supplies the generic conversion interface and native
+`runtime/backends/qutip/adapters.py` supplies the generic conversion interface and native
 input container; each physical model owns its conversion function.
-`backends/qutip/solver.py` creates and drives native QuTiP solvers; QuTiP performs
+`runtime/backends/qutip/solver.py` creates and drives native QuTiP solvers; QuTiP performs
 the numerical integration. Neither module depends on simulation runners or
 specific physical model classes.
 
-`simulations/implementations/qutip.py` connects that backend to the shared simulation runner.
+`runtime/simulations/implementations/qutip.py` connects that backend to the shared simulation runner.
 It owns checkpoint scheduling, runtime state, recorded quantities, and stopping
-rules. Import `QutipAdapter` from `xscript.backends.qutip`; it is no longer
-re-exported by `xscript.simulations`. `QutipModel` remains available from both
+rules. Import `QutipAdapter` from `xscript.runtime.backends.qutip`; it is no longer
+re-exported by `xscript.runtime.simulations`. `QutipModel` remains available from both
 locations as the input type accepted by the runner.
 
-`VerletAdapter` lives in `xscript.simulations.implementations.verlet`, alongside Xscript's own
+`VerletAdapter` lives in `xscript.runtime.simulations.implementations.verlet`, alongside Xscript's own
 integrator. It translates physical models into `VerletModel`; no external Verlet
 library or new backend is introduced. Its model-specific builders remain with
 their physical models, just like the QuTiP builders.

@@ -10,7 +10,7 @@ qt = pytest.importorskip("qutip")
 
 from xscript.physics.experiments import run_two_level_experiment
 from xscript.physics.models import TwoLevelSystem, two_level_qutip
-from xscript.simulations import QutipConfig, qutip_quantity
+from xscript.runtime.simulations import QutipConfig, qutip_quantity
 
 
 def config():

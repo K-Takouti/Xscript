@@ -9,7 +9,7 @@ Histories stay in memory; this example does not write files.
 
 import numpy as np
 
-from xscript.simulations import VerletConfig, VerletInitialState, VerletModel, verlet_run_sim
+from xscript.runtime.simulations import VerletConfig, VerletInitialState, VerletModel, verlet_run_sim
 from xscript.tools import plot_line, plot_show
 
 

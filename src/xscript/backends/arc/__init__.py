@@ -1,5 +1,14 @@
-"""ARC atomic calculations; the external ARC package is loaded when needed."""
+"""Compatibility exports; implementation lives in xscript.physics.atoms.backends.arc."""
 
-from .backend import BackendArc, install_arc_bindings
+from importlib import import_module as _import_module
 
-__all__ = ["BackendArc", "install_arc_bindings"]
+_target = _import_module("xscript.physics.atoms.backends.arc")
+__all__ = getattr(_target, "__all__", [])
+
+
+def __getattr__(name):
+    return getattr(_target, name)
+
+
+def __dir__():
+    return dir(_target)

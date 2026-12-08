@@ -1,7 +1,6 @@
-"""Run with python -m xscript.gui; keep spawned worker imports side-effect free."""
+"""Compatibility launcher; prefer python -m xscript.application.gui."""
 
-from . import main
-
+from xscript.application.gui import main
 
 if __name__ == "__main__":
     raise SystemExit(main())

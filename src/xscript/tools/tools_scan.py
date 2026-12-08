@@ -6,7 +6,7 @@ from typing import Callable, Optional
 
 import numpy as np
 
-from xscript.execution import JobCancelled, ProcessWorker
+from xscript.runtime.execution import JobCancelled, ProcessWorker
 
 
 @dataclass(frozen=True)

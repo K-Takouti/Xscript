@@ -6,7 +6,7 @@ Histories stay in memory; this example does not write files.
 """
 
 from xscript.physics.experiments import default_laser_experiment, run_laser_experiment
-from xscript.simulations import QutipConfig, QutipInitialState
+from xscript.runtime.simulations import QutipConfig, QutipInitialState
 from xscript.tools import plot_line, plot_show
 
 

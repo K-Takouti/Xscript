@@ -6,9 +6,9 @@ from math import pi
 import numpy as np
 import pytest
 
-from xscript.atoms import RB85
-from xscript.devices import DeviceLaserGaussian, DeviceMOT
-from xscript.devices.device_magnet import MagneticFieldSource
+from xscript.physics.atoms import RB85
+from xscript.physics.devices import DeviceLaserGaussian, DeviceMOT
+from xscript.physics.devices.magnet import MagneticFieldSource
 from xscript.physics.conventions import DetuningConvention, detuning_hz, detuning_rad_s
 from xscript.physics.experiments import default_laser_experiment
 
@@ -34,7 +34,7 @@ def test_transition_requires_polarization_and_matching_species():
     experiment = default_laser_experiment()
     with pytest.raises(ValueError, match="transition.q"):
         replace(experiment, transition=replace(experiment.transition, q=None))
-    from xscript.atoms import RB87
+    from xscript.physics.atoms import RB87
     with pytest.raises(ValueError, match="nuclear spin"):
         replace(experiment, atom=RB87())
 

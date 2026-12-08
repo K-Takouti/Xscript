@@ -23,7 +23,7 @@ from importlib.metadata import version
 from pathlib import Path
 from time import perf_counter
 
-from xscript.execution import ProcessWorker
+from xscript.runtime.execution import ProcessWorker
 
 
 def _peak_rss():
@@ -120,14 +120,14 @@ class _MemorySampler:
 def run_case(job, case):
     started = perf_counter()
     import numpy as np
-    from xscript.simulations import RecordingPolicy, save_run
+    from xscript.runtime.simulations import RecordingPolicy, save_run
 
     family, recording, transfer = case['family'], case['recording'], case['transfer']
     directory = Path(case['directory'])
     disk = directory / 'history' if recording == 'disk' else None
     policy = RecordingPolicy() if recording == 'none' else None
     if family == 'classical':
-        from xscript.simulations import VerletConfig, VerletModel, verlet_run_sim
+        from xscript.runtime.simulations import VerletConfig, VerletModel, verlet_run_sim
 
         rng = np.random.default_rng(7)
         positions = rng.normal(0, 1e-6, (case['particles'], 3))
@@ -145,7 +145,7 @@ def run_case(job, case):
         )
     else:
         import qutip as qt
-        from xscript.simulations import QutipConfig, QutipModel, qutip_quantity, qutip_run_sim
+        from xscript.runtime.simulations import QutipConfig, QutipModel, qutip_quantity, qutip_run_sim
 
         # A native QuTiP oscillator is a backend scaling probe, not a new library model.
         a = qt.destroy(case['dimension'])
@@ -199,7 +199,7 @@ def _inspect_result(output, directory):
     start = perf_counter()
     histories = output['histories']
     if output['archive_path']:
-        from xscript.simulations import load_run
+        from xscript.runtime.simulations import load_run
         archive = load_run(output['archive_path'], mmap_directory=directory / 'loaded')
         histories = {'steps': archive.step_history, 'time': archive.hist_time,
                      **archive.quantity_history}

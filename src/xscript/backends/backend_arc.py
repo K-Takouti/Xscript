@@ -1,5 +1,6 @@
-"""Compatibility imports; ARC integration now lives in ``backends.arc``."""
+"""Compatibility alias for xscript.physics.atoms.backends.arc."""
 
-from .arc import BackendArc, install_arc_bindings
+import sys
+from importlib import import_module
 
-__all__ = ["BackendArc", "install_arc_bindings"]
+sys.modules[__name__] = import_module("xscript.physics.atoms.backends.arc")

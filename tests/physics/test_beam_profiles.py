@@ -3,9 +3,9 @@
 import numpy as np
 import pytest
 
-from xscript.atoms import RB87
-from xscript.devices import DeviceLaserGaussian, DeviceLaserGaussianElliptical, DeviceOpticalTweezer
-from xscript.devices.device_laser import DeviceLaser
+from xscript.physics.atoms import RB87
+from xscript.physics.devices import DeviceLaserGaussian, DeviceLaserGaussianElliptical, DeviceOpticalTweezer
+from xscript.physics.devices.laser import DeviceLaser
 
 
 def beams():
@@ -89,8 +89,8 @@ def test_new_beam_profile_needs_no_tweezer_or_gui_branch():
     assert trap.trap_frequency_radial() == trap.trap_frequency_x()
     from types import SimpleNamespace
 
-    from xscript.gui.binding import ExperimentSnapshot
-    from xscript.gui.recipes import ProfileSettings, run_tweezer_profile
+    from xscript.application.gui.binding import ExperimentSnapshot
+    from xscript.application.gui.recipes import ProfileSettings, run_tweezer_profile
     view = run_tweezer_profile(
         SimpleNamespace(raise_if_cancelled=lambda: None, report_progress=lambda value: None),
         ExperimentSnapshot(trap, ProfileSettings(num_samples=17)),

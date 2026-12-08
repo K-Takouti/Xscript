@@ -10,10 +10,10 @@ import time
 
 import numpy as np
 
-from xscript.atoms import RB85
-from xscript.execution import JobContext, ProcessWorker
+from xscript.physics.atoms import RB85
+from xscript.runtime.execution import JobContext, ProcessWorker
 from xscript.physics.models import HarmonicTrap, harmonic_trap_verlet
-from xscript.simulations import VerletConfig, VerletInitialState, VerletResult, verlet_run_sim
+from xscript.runtime.simulations import VerletConfig, VerletInitialState, VerletResult, verlet_run_sim
 
 
 def run_trap(context: JobContext, *, num_steps: int, seed: int) -> VerletResult:

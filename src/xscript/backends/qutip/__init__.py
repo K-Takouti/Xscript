@@ -1,6 +1,14 @@
-"""QuTiP model conversion and solver sessions, independent of simulation runners."""
+"""Compatibility exports; implementation lives in xscript.runtime.backends.qutip."""
 
-from .adapters import QutipAdapter, QutipModel
-from .solver import QutipSolver, QutipSolverName
+from importlib import import_module as _import_module
 
-__all__ = ["QutipAdapter", "QutipModel", "QutipSolver", "QutipSolverName"]
+_target = _import_module("xscript.runtime.backends.qutip")
+__all__ = getattr(_target, "__all__", [])
+
+
+def __getattr__(name):
+    return getattr(_target, name)
+
+
+def __dir__():
+    return dir(_target)

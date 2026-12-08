@@ -1,20 +1,14 @@
-from .device_laser import * 
-from .device_laser import __all__ as _laser
+"""Compatibility exports; implementation lives in xscript.physics.devices."""
 
-from .device_magnet import * 
-from .device_magnet import __all__ as _magnet
+from importlib import import_module as _import_module
 
-from .device_optical_tweezer import *
-from .device_optical_tweezer import __all__ as _optical_tweezer
-
- 
-from .device_MOT import * 
-from .device_MOT import __all__ as _mot
+_target = _import_module("xscript.physics.devices")
+__all__ = getattr(_target, "__all__", [])
 
 
-__all__ = [
-    *_laser,
-    *_magnet,
-    *_optical_tweezer,
-    *_mot,
-]
+def __getattr__(name):
+    return getattr(_target, name)
+
+
+def __dir__():
+    return dir(_target)

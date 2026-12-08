@@ -1,23 +1,14 @@
-"""Optional desktop UI. Importing this package does not load Qt or plotting."""
+"""Compatibility exports; implementation lives in xscript.application.gui."""
+
+from importlib import import_module as _import_module
+
+_target = _import_module("xscript.application.gui")
+__all__ = getattr(_target, "__all__", [])
 
 
-def main() -> int:
-    """Launch the standalone PyQt6 application."""
-    from multiprocessing import freeze_support
-    import sys
-
-    freeze_support()
-    try:
-        from .app import run
-    except ModuleNotFoundError as error:
-        if error.name != "PyQt6":
-            raise
-        print(
-            'The desktop UI requires PyQt6. Install with: python -m pip install "xscript[gui,qutip]"',
-            file=sys.stderr,
-        )
-        return 1
-    return run()
+def __getattr__(name):
+    return getattr(_target, name)
 
 
-__all__ = ["main"]
+def __dir__():
+    return dir(_target)

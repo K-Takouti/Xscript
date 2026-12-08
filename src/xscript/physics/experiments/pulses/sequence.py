@@ -20,7 +20,7 @@ def run_pulse_experiment(
     duration divided by this value. This numerical policy belongs to the run,
     not to the physical envelope.
     """
-    from xscript.simulations import QutipConfig, RunProvenance
+    from xscript.runtime.simulations import QutipConfig, RunProvenance
     from ..runs import run_two_level_experiment
 
     from .envelopes import PulseSequence

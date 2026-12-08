@@ -10,7 +10,7 @@ import numpy as np
 from xscript.physics.experiments import run_pulse_experiment
 from xscript.physics.experiments.pulses import PulseSequence
 from xscript.physics.models import TwoLevelSystem
-from xscript.simulations import QutipInitialState
+from xscript.runtime.simulations import QutipInitialState
 from xscript.tools import plot_line, plot_show
 
 

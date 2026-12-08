@@ -10,8 +10,8 @@ from ..conventions import detuning_rad_s
 from ..models import TwoLevelSystem
 
 if TYPE_CHECKING:
-    from xscript.atoms import AtomAlkali, AtomicTransition
-    from xscript.devices import DeviceLaserGaussian
+    from xscript.physics.atoms import AtomAlkali, AtomicTransition
+    from xscript.physics.devices import DeviceLaserGaussian
     from xscript.physics.models import OpticalAttenuation
 
 
@@ -28,7 +28,7 @@ class LaserDrivenAtom(PhysicalExperiment[TwoLevelSystem]):
         self._validate_connections()
 
     def _validate_connections(self) -> None:
-        from xscript.atoms.models import AtomicTransition
+        from xscript.physics.atoms.models import AtomicTransition
 
         if not isinstance(self.transition, AtomicTransition):
             raise TypeError("transition must be an AtomicTransition")
@@ -45,7 +45,7 @@ class LaserDrivenAtom(PhysicalExperiment[TwoLevelSystem]):
                 raise ValueError(f"transition.{name}.I must match the selected atom's nuclear spin")
 
     def build_model(self) -> TwoLevelSystem:
-        from xscript.convert import convert_ev_to_hz
+        from xscript.physics.units import convert_ev_to_hz
 
         # Devices can be mutable; revalidate immediately before using their values.
         self._validate_connections()
@@ -60,8 +60,8 @@ class LaserDrivenAtom(PhysicalExperiment[TwoLevelSystem]):
 
 def default_laser_experiment() -> LaserDrivenAtom:
     """Nominal Rb85 optical inputs for the selected two-level approximation."""
-    from xscript.atoms import AtomicTransition, RB85
-    from xscript.devices import DeviceLaserGaussian
+    from xscript.physics.atoms import AtomicTransition, RB85
+    from xscript.physics.devices import DeviceLaserGaussian
     from xscript.physics.models import OpticalAttenuation
 
     atom = RB85()
@@ -87,7 +87,7 @@ def run_laser_experiment(
     Additional preparation/recording/storage choices are forwarded to
     run_two_level_experiment; callers may select a different initial state.
     """
-    from xscript.simulations import RunParameter, RunProvenance
+    from xscript.runtime.simulations import RunParameter, RunProvenance
     from .runs import run_two_level_experiment
 
     physical = experiment.build_model()

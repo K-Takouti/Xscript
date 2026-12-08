@@ -71,7 +71,7 @@ dev = [
 ]
 
 [project.gui-scripts]
-xscript-gui = "xscript.gui:main"
+xscript-gui = "xscript.application.gui:main"
 
 
 [project.urls]

@@ -8,7 +8,7 @@ Histories stay in memory; this example does not write files.
 import numpy as np
 
 from xscript.physics.models import TwoLevelSystem, two_level_qutip
-from xscript.simulations import QutipConfig, QutipInitialState, qutip_run_sim
+from xscript.runtime.simulations import QutipConfig, QutipInitialState, qutip_run_sim
 from xscript.tools import plot_line, plot_show
 
 

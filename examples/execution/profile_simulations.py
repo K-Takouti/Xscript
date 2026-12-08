@@ -11,10 +11,10 @@ from time import perf_counter
 
 import numpy as np
 
-from xscript.atoms import RB85
-from xscript.execution import ProcessWorker
+from xscript.physics.atoms import RB85
+from xscript.runtime.execution import ProcessWorker
 from xscript.physics.models import HarmonicTrap, harmonic_trap_verlet
-from xscript.simulations import VerletConfig, VerletInitialState, verlet_run_sim
+from xscript.runtime.simulations import VerletConfig, VerletInitialState, verlet_run_sim
 
 
 # 1. Choose a small workload and repeat it to reduce timing noise.

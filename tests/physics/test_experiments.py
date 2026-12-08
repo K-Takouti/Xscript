@@ -9,9 +9,9 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from xscript.constants import HBAR
-from xscript.atoms import AtomicLevel, AtomicTransition
-from xscript.convert import convert_ev_to_hz
+from xscript.physics.constants import HBAR
+from xscript.physics.atoms import AtomicLevel, AtomicTransition
+from xscript.physics.units import convert_ev_to_hz
 from xscript.physics import PhysicalExperiment
 from xscript.physics.experiments import LaserDrivenAtom, run_laser_experiment, run_pulse_experiment
 from xscript.physics.models import OpticalAttenuation, TwoLevelSystem
@@ -53,7 +53,7 @@ def test_laser_composition_builds_physical_model():
 
 def test_laser_recipe_matches_constant_drive_solution():
     pytest.importorskip("qutip")
-    from xscript.simulations import QutipConfig
+    from xscript.runtime.simulations import QutipConfig
 
     experiment = laser_experiment()
     physical = experiment.build_model()
@@ -73,7 +73,7 @@ def test_laser_recipe_matches_constant_drive_solution():
 @pytest.mark.parametrize("phase,excited_population", [(0.0, 1.0), (pi, 0.0)])
 def test_ramsey_physical_pulses_and_archive(tmp_path, phase, excited_population):
     pytest.importorskip("qutip")
-    from xscript.simulations import load_run, save_run
+    from xscript.runtime.simulations import load_run, save_run
 
     drive = PulseSequence.ramsey(2*pi*1e6, 2e-6, second_phase_rad=phase)
     result = run_pulse_experiment(TwoLevelSystem(rabi_rad_s=drive), num_steps=100)
@@ -105,7 +105,7 @@ def test_pulse_recipe_keeps_cooperative_cancellation():
 
 
 def test_pulse_resolution_is_a_run_choice(monkeypatch):
-    import xscript.simulations as simulations
+    import xscript.runtime.simulations as simulations
 
     drive = PulseSequence.ramsey(2*pi*1e6, 2e-6)
     system = TwoLevelSystem(rabi_rad_s=drive)
@@ -127,8 +127,8 @@ def test_pulse_resolution_must_be_a_positive_integer(resolution):
 
 
 def test_gui_snapshots_edit_physical_inputs_directly():
-    from xscript.gui.binding import ExperimentSnapshot, ModelBinding
-    from xscript.gui.recipes import default_models
+    from xscript.application.gui.binding import ExperimentSnapshot, ModelBinding
+    from xscript.application.gui.recipes import default_models
 
     definitions = default_models()
     for definition in definitions:
@@ -150,7 +150,7 @@ def test_recipe_imports_do_not_load_optional_runtimes():
     code = """
 import sys
 import xscript.physics.experiments
-import xscript.gui.recipes
+import xscript.application.gui.recipes
 assert not any(name in sys.modules for name in ('qutip', 'arc', 'PyQt6', 'matplotlib.pyplot'))
 """
     result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=10)

@@ -1,1 +1,14 @@
-"""Atomic species implementations included in the Xscript package."""
+"""Compatibility exports; implementation lives in xscript.physics.atoms.species."""
+
+from importlib import import_module as _import_module
+
+_target = _import_module("xscript.physics.atoms.species")
+__all__ = getattr(_target, "__all__", [])
+
+
+def __getattr__(name):
+    return getattr(_target, name)
+
+
+def __dir__():
+    return dir(_target)

@@ -1,8 +1,8 @@
-from xscript.convert import *
+from xscript.physics.units import *
 from xscript.tools import report_value
-from xscript.atoms.species.rb85 import RB85
-from xscript.devices.device_laser import * 
-from xscript.devices.device_optical_tweezer import * 
+from xscript.physics.atoms.species.rb85 import RB85
+from xscript.physics.devices.laser import *
+from xscript.physics.devices.optical_tweezer import *
 
 # --- Atom
 atom =  RB85()

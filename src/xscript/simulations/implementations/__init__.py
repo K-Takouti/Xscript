@@ -1,5 +1,14 @@
-"""Concrete simulations built on the shared core and recording machinery.
+"""Compatibility exports; implementation lives in xscript.runtime.simulations.implementations."""
 
-Use the qutip and verlet submodules for implementation-specific APIs. Common
-public entry points are also available directly from xscript.simulations.
-"""
+from importlib import import_module as _import_module
+
+_target = _import_module("xscript.runtime.simulations.implementations")
+__all__ = getattr(_target, "__all__", [])
+
+
+def __getattr__(name):
+    return getattr(_target, name)
+
+
+def __dir__():
+    return dir(_target)

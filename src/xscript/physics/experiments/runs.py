@@ -13,10 +13,10 @@ if TYPE_CHECKING:
     from qutip import Qobj
 
     from xscript.physics.models import HarmonicTrap, TwoLevelSystem
-    from xscript.simulations import (
+    from xscript.runtime.simulations import (
         QutipConfig, QutipInitialState, QutipResult, VerletConfig, VerletInitialState, VerletResult,
     )
-    from xscript.simulations.implementations.verlet import VerletInitialFunction
+    from xscript.runtime.simulations.implementations.verlet import VerletInitialFunction
 
 
 def run_two_level_experiment(
@@ -34,7 +34,7 @@ def run_two_level_experiment(
     solver override, progress/cancellation, and recording/storage settings.
     """
     from xscript.physics.models import two_level_qutip
-    from xscript.simulations import QutipInitialState, RunProvenance, qutip_run_sim
+    from xscript.runtime.simulations import QutipInitialState, RunProvenance, qutip_run_sim
 
     model = system.adapt(two_level_qutip)
     if isinstance(initial_state, str):
@@ -70,7 +70,7 @@ def run_harmonic_experiment(
     Preparation is kept out of the physical model and its adapter.
     """
     from xscript.physics.models import harmonic_trap_verlet
-    from xscript.simulations import RunProvenance, verlet_run_sim
+    from xscript.runtime.simulations import RunProvenance, verlet_run_sim
 
     if provenance is None:
         provenance = RunProvenance(

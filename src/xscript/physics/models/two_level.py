@@ -11,14 +11,14 @@ from math import isfinite
 from numbers import Complex, Real
 from typing import TYPE_CHECKING, Callable, ClassVar, Union
 
-from xscript.backends.qutip import QutipAdapter
-from xscript.constants import HBAR
+from xscript.runtime.backends.qutip import QutipAdapter
+from xscript.physics.constants import HBAR
 from xscript.physics.base_model import PhysicalModel
 from xscript.physics.conventions import DetuningConvention
 
 if TYPE_CHECKING:
-    from xscript.atoms import MatrixElement
-    from xscript.backends.qutip import QutipModel
+    from xscript.physics.atoms import MatrixElement
+    from xscript.runtime.backends.qutip import QutipModel
 
 
 @dataclass(frozen=True)
@@ -89,8 +89,8 @@ def build_two_level_model(system: TwoLevelSystem) -> QutipModel:
     """
     import numpy as np
 
-    from xscript.backends.qutip import QutipModel
-    from xscript.backends.qutip.solver import _require_qutip
+    from xscript.runtime.backends.qutip import QutipModel
+    from xscript.runtime.backends.qutip.solver import _require_qutip
 
     qt = _require_qutip()
     ground = qt.basis(2, 0)

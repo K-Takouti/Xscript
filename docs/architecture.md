@@ -5,64 +5,53 @@ and assumptions; the framework does not impose a level count or Hamiltonian.
 
 ```text
 xscript/
-    physics/
-        base_model.py         PhysicalModel, ModelAdapter and PhysicalExperiment contracts
-        models/               reusable physical models
-            optics.py         scalar optical attenuation
-            two_level.py      two-level physics and its optional QuTiP conversion
-            harmonic_trap.py  classical harmonic trap and its Verlet conversion
-        experiments/          physical compositions and shared run recipes
-            laser_driven_atom.py  atom + laser + attenuation -> TwoLevelSystem
-            pulses/               pulse-based experiments and drive envelopes
-                envelopes.py      physical square pulses and sequences
-                sequence.py       run a physical pulse-driven TwoLevelSystem
-    backends/
-        arc/                  external atomic-property calculations
-        qutip/
-            adapters.py       shared adapter and native input container
-            solver.py         native solver construction, start, step
-    simulations/
-        core.py               shared contracts, run loop, recording policy and stopping
-        recorder.py           RAM/disk history buffers and checkpoints
-        provenance.py         run inputs and reproducibility metadata
-        archive.py            numerical archive save/load
-        implementations/      collection of concrete simulation implementations
-            qutip.py          checkpoint scheduling for the native QuTiP backend
-            verlet.py         classical motion, integrators and run setup
-    execution/
-        worker.py             process jobs, independent of physics and simulations
-    gui/
-        __init__.py           lazy optional application entry point
-        __main__.py           python -m xscript.gui launcher with spawn guard
-        binding.py            Qt-free inspection, snapshots and frontend contracts
-        presentation.py       Qt-free module roles, descriptions and connection contracts
-        forms.py              generated navigation, module cards, editors and signals
-        theme.py              shared Qt styling by module role
-        catalog.py            presentation descriptions for bundled physical objects
-        app.py                generic tabs, results and window lifecycle
-        controller.py         Qt signals and process-job coordination
-        recipes.py            supplied model objects and Xscript run recipes
+├── physics/
+│   ├── atoms/                 Atomic data, species and quantum-number objects
+│   │   └── backends/           Atomic-property interfaces and ARC integration
+│   ├── devices/               Lasers, magnetic coils, optical tweezers and MOTs
+│   ├── models/                Physical equations and their solver translations
+│   ├── experiments/           Physical compositions and scientific run recipes
+│   ├── constants.py           Physical constants
+│   ├── units.py               Unit conversions
+│   ├── conventions.py         Physical sign conventions
+│   └── base_model.py          Model, experiment and adapter contracts
+├── runtime/
+│   ├── simulations/           Run configuration, preparation, recording and archives
+│   │   └── implementations/   Classical integration and quantum run orchestration
+│   ├── backends/qutip/        Native QuTiP inputs, adapters and solver sessions
+│   └── execution/             Background process jobs and cancellation
+├── application/
+│   └── gui/                   Desktop widgets, binding, presentation and recipes
+└── tools/                     General numerical, plotting and file helpers
 ```
+
+The four implementation areas are physics, runtime, application and tools.
+Historical root-level packages contain compatibility facades only. See the
+[source guide](../src/xscript/README.md) for placement rules and the supported
+import paths. Tests mirror these four areas.
+
 
 ## Shared machinery and simulation implementations
 
-`simulations/core.py`, `recorder.py`, `provenance.py`, and `archive.py` provide
+`runtime/simulations/core.py`, `recorder.py`, `provenance.py`, and `archive.py` provide
 the machinery shared by all simulation types. Concrete simulations live under
-`simulations/implementations/`, with each module owning its configuration, runtime
+`runtime/simulations/implementations/`, with each module owning its configuration, runtime
 state, stepping integration and public run function. New simulation types belong
 in that collection; shared run-control or storage behavior belongs in the parent
 modules. Physical equations and model-specific conversions stay in `physics/models/`.
 
 Implementation modules depend on the shared machinery. The shared modules do not
-import concrete simulation implementations. `execution/worker.py` remains separate
+import concrete simulation implementations. `runtime/execution/worker.py` remains separate
 because it runs arbitrary callables in background processes, including functions
 that are not simulations.
 
-The public imports from `xscript.simulations` remain available. Earlier imports
-from `xscript.simulations.base_simulation`, `.recording`, `.records`, `.qutip`, and `.verlet`
-retain their original class identities. Shared paths are aliases registered in
-`__init__.py`; two small compatibility shims load the concrete implementations
-only when their historical module paths are used. New code
+New imports use `xscript.runtime.simulations`. The historical
+`xscript.simulations` package forwards exports to it; its leaf modules are aliases
+of the canonical implementations. Old pickle references resolve to the same classes.
+Earlier imports from `xscript.simulations.base_simulation`, `.recording`, `.records`,
+`.qutip`, and `.verlet` retain their original class identities. Shared aliases are
+also available under the canonical package. Compatibility files load concrete
+implementations only when their historical module paths are used. New code
 uses the package API for public recording names, `recorder` for the private history
 helper, and `implementations.qutip` or `implementations.verlet` for concrete solvers.
 The recording aliases point to the package API; internal modules import the
@@ -122,11 +111,11 @@ presentation links alone do not create those semantics.
 | Location | Responsibility | Does not decide |
 | --- | --- | --- |
 | `physics/models/two_level.py` | Define the two-level parameters and physics, alongside its conversion into native QuTiP objects. | How a simulation run records or stops. |
-| `backends/qutip/adapters.py` | Call a supplied builder through the shared `QutipAdapter`. Hold its output in `QutipModel`. | Model-specific equations, initial preparation, recording, or stopping. |
-| `backends/qutip/solver.py` | Construct a native solver, forward numerical options, start integration, and evolve to a requested time. | The checkpoint schedule or recording/stopping policy. |
-| `simulations/implementations/qutip.py` | Use `SimulationRunner` to schedule checkpoints, maintain runtime state, evaluate quantities, and stop the run. | The model's mathematics or QuTiP's numerical integration algorithm. |
+| `runtime/backends/qutip/adapters.py` | Call a supplied builder through the shared `QutipAdapter`. Hold its output in `QutipModel`. | Model-specific equations, initial preparation, recording, or stopping. |
+| `runtime/backends/qutip/solver.py` | Construct a native solver, forward numerical options, start integration, and evolve to a requested time. | The checkpoint schedule or recording/stopping policy. |
+| `runtime/simulations/implementations/qutip.py` | Use `SimulationRunner` to schedule checkpoints, maintain runtime state, evaluate quantities, and stop the run. | The model's mathematics or QuTiP's numerical integration algorithm. |
 
-The backend has no dependency on `xscript.simulations`. The simulation module
+The backend has no dependency on `xscript.runtime.simulations`. The simulation module
 depends on the backend. `PhysicalModel` and the adapter base have no dependency
 on either execution layer or an external numerical library.
 
@@ -136,14 +125,14 @@ external QuTiP library is loaded only during conversion or execution. Importing
 or constructing a physical model does not require QuTiP. The backend imports no
 specific model classes and maintains no list of supported physical models.
 
-Import `QutipAdapter` from `xscript.backends.qutip`. It is not re-exported from
-`xscript.simulations`; that package contains the run workflow.
+Import `QutipAdapter` from `xscript.runtime.backends.qutip`. It is not re-exported from
+`xscript.runtime.simulations`; that package contains the run workflow.
 
 `QutipSolver` is a small session wrapper, not an Xscript implementation of a
 Schrödinger or Lindblad solver. Its `native_solver` remains accessible. A caller
 can also provide an existing native solver to `qutip_run_sim`.
 
-`VerletAdapter` lives in `simulations/implementations/verlet.py` because the Verlet integrator is
+`VerletAdapter` lives in `runtime/simulations/implementations/verlet.py` because the Verlet integrator is
 implemented by Xscript itself. It adapts a physical description into `VerletModel`
 without choosing a model's equations. The generic adapter imports no concrete
 physical model classes; the model-specific builder lives with its physical model.
@@ -201,7 +190,7 @@ The model module and run examples have separate responsibilities:
 
 ```text
 physics/models/two_level.py   physical model and its QuTiP conversion
-backends/qutip/               shared adapter and solver machinery
+runtime/backends/qutip/               shared adapter and solver machinery
 examples/.../two_level_system.py   preparation, quantities, stopping, and plotting
 ```
 
@@ -296,7 +285,7 @@ extend the corresponding model entries, with model entries first. Position,
 velocity and escape status are recorded by default; `record` selects a subset,
 and `record=()` disables these built-ins. Quantity names must be unique.
 
-Numerical stepping stays in `simulations/implementations/verlet.py`. The default
+Numerical stepping stays in `runtime/simulations/implementations/verlet.py`. The default
 `method="velocity_verlet"` is second order for position/time-dependent
 accelerations. `method="midpoint"` integrates position and velocity together with
 explicit second-order Runge–Kutta, supporting velocity-dependent damping. This
@@ -354,9 +343,9 @@ through the main Qt event loop while process management stays off that thread.
 
 ## Desktop GUI boundary
 
-`gui/` is an optional application layer. Imports flow from the GUI into the
+`application/gui/` is an optional application layer. Imports flow from the GUI into the
 existing public physics, simulation, execution and plotting APIs. None of those
-modules imports the GUI. Importing `xscript.gui`, its bindings, or its recipes loads
+modules imports the GUI. Importing `xscript.application.gui`, its bindings, or its recipes loads
 neither Qt nor Matplotlib. The `gui` installation extra supplies PyQt6; quantum
 calculations additionally require the existing `qutip` extra.
 

@@ -1,5 +1,14 @@
-"""Background execution for ordinary calculations and simulation jobs."""
+"""Compatibility exports; implementation lives in xscript.runtime.execution."""
 
-from .worker import JobCancelled, JobContext, ProcessJob, ProcessWorker
+from importlib import import_module as _import_module
 
-__all__ = ["JobCancelled", "JobContext", "ProcessJob", "ProcessWorker"]
+_target = _import_module("xscript.runtime.execution")
+__all__ = getattr(_target, "__all__", [])
+
+
+def __getattr__(name):
+    return getattr(_target, name)
+
+
+def __dir__():
+    return dir(_target)

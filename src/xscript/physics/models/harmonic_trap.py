@@ -9,10 +9,10 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from xscript.physics.base_model import PhysicalModel
-from xscript.simulations.implementations.verlet import VerletAdapter
+from xscript.runtime.simulations.implementations.verlet import VerletAdapter
 
 if TYPE_CHECKING:
-    from xscript.simulations.implementations.verlet import VerletModel, VerletState
+    from xscript.runtime.simulations.implementations.verlet import VerletModel, VerletState
 
 
 @dataclass(frozen=True)
@@ -47,7 +47,7 @@ class HarmonicTrap(PhysicalModel):
 
 def build_harmonic_trap_model(trap: HarmonicTrap) -> VerletModel:
     """Supply the trap's acceleration; initial preparation remains a run choice."""
-    from xscript.simulations.implementations.verlet import VerletModel
+    from xscript.runtime.simulations.implementations.verlet import VerletModel
 
     def acceleration(state: VerletState, time_s: float) -> np.ndarray:
         if state.positions.shape[1] != 1:

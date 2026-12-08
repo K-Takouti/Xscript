@@ -1,6 +1,6 @@
 import numpy as np
 import qutip as qt
-from xscript.atoms import RB85
+from xscript.physics.atoms import RB85
 from xscript.tools import plot_line, plot_show
 
 # --- TODO 

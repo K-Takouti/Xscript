@@ -1,30 +1,14 @@
-from .models import (
+"""Compatibility exports; implementation lives in xscript.physics.atoms."""
 
-    AtomicLevel,
-    AtomicTransition,
-    MatrixElement,
-    MatrixElementKind,
-    Atom,
-    AtomAlkali,
-)
+from importlib import import_module as _import_module
 
-from .species.rb85 import RB85
-from .species.rb87 import RB87
+_target = _import_module("xscript.physics.atoms")
+__all__ = getattr(_target, "__all__", [])
 
 
+def __getattr__(name):
+    return getattr(_target, name)
 
 
-__all__ = [ 
-
-    # --- Models
-    "Atom",
-    "AtomAlkali",
-    "AtomicLevel",
-    "AtomicTransition",
-    "MatrixElement",
-    "MatrixElementKind",
-
-    # --- Atoms 
-    "RB85",
-    "RB87",
-]
+def __dir__():
+    return dir(_target)

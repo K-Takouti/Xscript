@@ -10,29 +10,29 @@ import pytest
     """
 from xscript.physics.models import OpticalAttenuation
 assert OpticalAttenuation(0.5).power_transmission == 0.5
-assert not any(n.startswith('xscript.simulations') or n.startswith('xscript.backends.qutip')
+assert not any(n.startswith('xscript.runtime.simulations') or n.startswith('xscript.runtime.backends.qutip')
                for n in sys.modules)
 """,
     """
-from xscript.simulations.core import SimulationRunner
-from xscript.simulations import load_run
-assert not any(n.startswith('xscript.simulations.implementations.') for n in sys.modules)
+from xscript.runtime.simulations.core import SimulationRunner
+from xscript.runtime.simulations import load_run
+assert not any(n.startswith('xscript.runtime.simulations.implementations.') for n in sys.modules)
 """,
     """
 from xscript.physics.models import HarmonicTrap
-assert not any(n.startswith('xscript.backends.qutip') or
-               n == 'xscript.simulations.implementations.qutip' for n in sys.modules)
+assert not any(n.startswith('xscript.runtime.backends.qutip') or
+               n == 'xscript.runtime.simulations.implementations.qutip' for n in sys.modules)
 """,
     """
 import pickle
-from xscript.simulations import VerletConfig, QutipConfig
-from xscript.simulations.verlet import VerletConfig as OldVerlet
-from xscript.simulations.qutip import QutipConfig as OldQutip
-from xscript.simulations.base_simulation import SimulationConfig
-from xscript.simulations.recording import RecordingPolicy
+from xscript.runtime.simulations import VerletConfig, QutipConfig
+from xscript.runtime.simulations.verlet import VerletConfig as OldVerlet
+from xscript.runtime.simulations.qutip import QutipConfig as OldQutip
+from xscript.runtime.simulations.base_simulation import SimulationConfig
+from xscript.runtime.simulations.recording import RecordingPolicy
 assert OldVerlet is VerletConfig and OldQutip is QutipConfig
-assert pickle.loads(b'cxscript.simulations.verlet\\nVerletConfig\\n.') is VerletConfig
-assert pickle.loads(b'cxscript.simulations.qutip\\nQutipConfig\\n.') is QutipConfig
+assert pickle.loads(b'cxscript.runtime.simulations.verlet\\nVerletConfig\\n.') is VerletConfig
+assert pickle.loads(b'cxscript.runtime.simulations.qutip\\nQutipConfig\\n.') is QutipConfig
 """,
 ])
 def test_import_boundaries(script):
