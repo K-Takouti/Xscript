@@ -1,16 +1,23 @@
 """Physical experiment compositions and explicit simulation recipes."""
 
-import sys as _sys
-
 from .pulses import run_pulse_experiment
-from .pulses import sequence as pulse_sequence
-
-# Keep old imports working without leaving concrete implementations at this level.
-_sys.modules[f"{__name__}.pulse_sequence"] = pulse_sequence
 
 
 def __getattr__(name):
     # Importing drive envelopes must not load other models or optional backends.
+    from importlib import import_module
+    modules = {
+        "ExperimentDefinition": "definition", "ExperimentStage": "definition",
+        "ExperimentRun": "workflow", "run_experiment": "workflow",
+        "resume_experiment": "workflow", "rerun_experiment": "workflow",
+        "compare_experiments": "workflow",
+        "save_experiment_definition": "workflow_io", "load_experiment_definition": "workflow_io",
+        "save_experiment_run": "workflow_io", "load_experiment_run": "workflow_io",
+    }
+    if name in modules:
+        value = getattr(import_module(f".{modules[name]}", __name__), name)
+        globals()[name] = value
+        return value
     if name in {"LaserDrivenAtom", "default_laser_experiment", "run_laser_experiment"}:
         from . import laser_driven_atom
         value = getattr(laser_driven_atom, name)
@@ -27,4 +34,8 @@ __all__ = [
     "LaserDrivenAtom", "default_laser_experiment", "run_laser_experiment",
     "run_pulse_experiment",
     "run_two_level_experiment", "run_harmonic_experiment",
+    "ExperimentDefinition", "ExperimentStage", "ExperimentRun", "run_experiment",
+    "resume_experiment", "rerun_experiment", "compare_experiments",
+    "save_experiment_definition", "load_experiment_definition",
+    "save_experiment_run", "load_experiment_run",
 ]

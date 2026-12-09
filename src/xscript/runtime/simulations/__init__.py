@@ -1,10 +1,8 @@
 """Public simulation API, with concrete implementations grouped separately."""
 
-import sys as _sys
 from importlib import import_module as _import_module
 from typing import TYPE_CHECKING
 
-from . import core as base_simulation
 from .archive import RecordedSimulation, SimulationArchive, load_run, save_run
 from .core import (
     RecordingPolicy, SimulationConfig, SimulationConditional, SimulationContext,
@@ -12,7 +10,6 @@ from .core import (
     SimulationResult, SimulationRunner, SimulationState, SimulationStepper, quantity, when,
 )
 from .provenance import RunParameter, RunProvenance, make_run_metadata
-from .recorder import _HistoryRecorder  # noqa: F401 - Preserve the private legacy import path.
 
 if TYPE_CHECKING:
     from .implementations.qutip import *  # noqa: F403
@@ -31,25 +28,17 @@ _IMPLEMENTATIONS = {**dict.fromkeys(_qutip_all, "qutip"),
 
 
 def __getattr__(name):
-    implementation = name if name in ("qutip", "verlet") else _IMPLEMENTATIONS.get(name)
+    implementation = _IMPLEMENTATIONS.get(name)
     if implementation is None:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
     module = _import_module(f".implementations.{implementation}", __name__)
-    value = module if name == implementation else getattr(module, name)
+    value = getattr(module, name)
     globals()[name] = value
     return value
 
 
 def __dir__():
     return sorted(set(globals()) | set(__all__))
-
-
-# Lightweight shared compatibility paths. Concrete legacy paths have tiny shims
-# so importing shared machinery never imports either simulation implementation.
-_sys.modules[f"{__name__}.base_simulation"] = base_simulation
-recording = records = _sys.modules[__name__]
-_sys.modules[f"{__name__}.recording"] = recording
-_sys.modules[f"{__name__}.records"] = records
 
 
 __all__ = [

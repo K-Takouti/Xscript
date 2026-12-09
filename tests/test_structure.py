@@ -1,12 +1,10 @@
-"""Canonical package boundaries and compatibility with pre-reorganization scripts."""
+"""Canonical package boundaries and removal of obsolete import paths."""
 
 import ast
 import subprocess
 import sys
 from importlib.util import resolve_name
 from pathlib import Path
-
-import pytest
 
 
 SOURCE = Path(__file__).resolve().parents[1] / "src" / "xscript"
@@ -63,68 +61,20 @@ def test_shared_runtime_stays_independent_of_concrete_simulations():
             assert not belongs_to(name, "xscript.physics"), (path, name)
 
 
-@pytest.mark.parametrize("legacy_first", [True, False])
-def test_aliases_preserve_class_and_registry_identity(legacy_first):
-    script = f"legacy_first = {legacy_first!r}\n" + '''
-import importlib
-import pickle
-import sys
-
-pairs = [
-    ("atoms.models", "physics.atoms.models", "AtomicLevel"),
-    ("atoms.species.rb85", "physics.atoms.species.rb85", "RB85"),
-    ("atoms.species.rb87", "physics.atoms.species.rb87", "RB87"),
-    ("devices.device_laser", "physics.devices.laser", "DeviceLaserGaussian"),
-    ("devices.device_magnet", "physics.devices.magnet", "CoilAssembly"),
-    ("devices.device_optical_tweezer", "physics.devices.optical_tweezer", "DeviceOpticalTweezer"),
-    ("devices.device_MOT", "physics.devices.mot", "DeviceMOT"),
-    ("backends.registry", "physics.atoms.backends.registry", "BackendName"),
-    ("backends.base", "physics.atoms.backends.base", "AtomAlkaliBackend"),
-    ("backends.arc.backend", "physics.atoms.backends.arc.backend", "BackendArc"),
-    ("backends.qutip.adapters", "runtime.backends.qutip.adapters", "QutipModel"),
-    ("backends.qutip.solver", "runtime.backends.qutip.solver", "QutipSolver"),
-    ("simulations.core", "runtime.simulations.core", "SimulationConfig"),
-    ("simulations.base_simulation", "runtime.simulations.core", "SimulationConfig"),
-    ("simulations.recorder", "runtime.simulations.recorder", "_HistoryRecorder"),
-    ("simulations.provenance", "runtime.simulations.provenance", "RunProvenance"),
-    ("simulations.archive", "runtime.simulations.archive", "SimulationArchive"),
-    ("simulations.qutip", "runtime.simulations.implementations.qutip", "QutipConfig"),
-    ("simulations.verlet", "runtime.simulations.implementations.verlet", "VerletInitialState"),
-    ("simulations.implementations.qutip", "runtime.simulations.implementations.qutip", "QutipConfig"),
-    ("simulations.implementations.verlet", "runtime.simulations.implementations.verlet", "VerletConfig"),
-    ("execution.worker", "runtime.execution.worker", "ProcessWorker"),
-    ("gui.binding", "application.gui.binding", "RunView"),
-    ("gui.presentation", "application.gui.presentation", "ModuleRole"),
-    ("gui.recipes", "application.gui.recipes", "RunSettings"),
-    ("constants", "physics.constants", None),
-    ("convert", "physics.units", "convert_nm_to_m"),
-]
-for old, new, attribute in pairs:
-    names = (old, new) if legacy_first else (new, old)
-    modules = [importlib.import_module("xscript." + name) for name in names]
-    assert modules[0] is modules[1], (old, new)
-    if attribute:
-        reference = f"cxscript.{old}\\n{attribute}\\n.".encode()
-        assert pickle.loads(reference) is getattr(modules[0], attribute), reference
-
-for old, new in (("atoms", "physics.atoms"), ("devices", "physics.devices"),
-                 ("simulations", "runtime.simulations"), ("execution", "runtime.execution"),
-                 ("gui", "application.gui"), ("backends.qutip", "runtime.backends.qutip")):
-    legacy = importlib.import_module("xscript." + old)
-    canonical = importlib.import_module("xscript." + new)
-    assert legacy.__all__ == canonical.__all__
-    for name in canonical.__all__:
-        assert getattr(legacy, name) is getattr(canonical, name), (old, name)
-
-from xscript.simulations.recording import RecordingPolicy
-from xscript.simulations.records import RunProvenance
-from xscript.runtime.simulations import RecordingPolicy as NewPolicy, RunProvenance as NewProvenance
-assert RecordingPolicy is NewPolicy and RunProvenance is NewProvenance
-from xscript.backends.backend_arc import BackendArc
-from xscript.physics.atoms.backends.arc import BackendArc as NewArc
-assert BackendArc is NewArc
-assert not any(name in sys.modules for name in ('qutip', 'arc', 'PyQt6', 'matplotlib.pyplot'))
-'''
+def test_removed_import_paths_cannot_be_loaded():
+    removed = (*LEGACY_ROOTS, "xscript.physics.pulses",
+               "xscript.physics.experiments.pulse_sequence",
+               *("xscript.runtime.simulations." + name for name in
+                 ("verlet", "qutip", "base_simulation", "recording", "records")))
+    script = "import importlib\n" + f"removed = {removed!r}\n" + """
+for name in removed:
+    try:
+        importlib.import_module(name)
+    except ModuleNotFoundError as error:
+        assert error.name == name, (name, error)
+    else:
+        raise AssertionError(f"Obsolete import still exists: {name}")
+"""
     result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=15)
     assert result.returncode == 0, result.stdout + result.stderr
 
@@ -145,11 +95,11 @@ assert len(default_models()) == 5
     assert result.returncode == 0, result.stderr
 
 
-def test_legacy_preparation_can_cross_spawned_process_boundary():
+def test_canonical_preparation_can_cross_spawned_process_boundary():
     script = '''
-from xscript.execution import ProcessWorker
-from xscript.simulations import VerletInitialState
-from xscript.gui.recipes import RunSettings
+from xscript.runtime.execution import ProcessWorker
+from xscript.runtime.simulations import VerletInitialState
+from xscript.application.gui.recipes import RunSettings
 with ProcessWorker() as worker:
     initial = VerletInitialState([1.0, 2.0], 0.0)
     assert worker.submit(getattr, initial, "num_points").result(timeout=8) == 2

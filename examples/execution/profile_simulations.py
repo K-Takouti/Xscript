@@ -13,8 +13,9 @@ import numpy as np
 
 from xscript.physics.atoms import RB85
 from xscript.runtime.execution import ProcessWorker
-from xscript.physics.models import HarmonicTrap, harmonic_trap_verlet
-from xscript.runtime.simulations import VerletConfig, VerletInitialState, verlet_run_sim
+from xscript.physics.experiments import run_harmonic_experiment
+from xscript.physics.models import HarmonicTrap
+from xscript.runtime.simulations import VerletConfig, VerletInitialState
 
 
 # 1. Choose a small workload and repeat it to reduce timing noise.
@@ -24,20 +25,19 @@ REPEATS = 3
 
 
 def run_trap(num_steps, num_particles):
-    """Return the simulation result and the time spent in verlet_run_sim."""
+    """Return the simulation result and the time spent in the scientific recipe."""
     # Each call prepares the same particles, so the workloads are comparable.
     trap = HarmonicTrap(mass_kg=RB85.mass_kg, omega_rad_s=2 * np.pi * 1e3)
-    model = trap.adapt(harmonic_trap_verlet)
     config = VerletConfig(
-        num_steps=num_steps, num_points=num_particles, dt=1e-6, save_every=10,
+        num_steps=num_steps, dt=1e-6, save_every=10,
     )
     initial_state = VerletInitialState.gaussian(
         num_points=num_particles, position_std=0.5e-6, velocity_std=0.0, seed=7,
     )
 
     started = perf_counter()
-    result = verlet_run_sim(
-        config, model, initial_state=initial_state,
+    result = run_harmonic_experiment(
+        trap, config, initial_state=initial_state,
     )
     simulation_seconds = perf_counter() - started
     return result, simulation_seconds
@@ -52,7 +52,8 @@ def main():
 
     # 3. Measure the same calculation in background processes.
     # The outer timer includes startup, preparation, result transfer and shutdown.
-    # The inner timer measures only the simulation call, including RAM recording.
+    # The inner timer measures the recipe: adaptation, runtime initialization,
+    # integration and RAM recording. The preparation above is sampled separately.
     background_simulation_times = []
     background_total_times = []
     for _ in range(REPEATS):

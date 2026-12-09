@@ -28,9 +28,14 @@ class LaserDrivenAtom(PhysicalExperiment[TwoLevelSystem]):
     attenuation: OpticalAttenuation
 
     def __post_init__(self) -> None:
-        self._validate_connections()
+        self.validate_connections()
 
-    def _validate_connections(self) -> None:
+    def validate_connections(self) -> None:
+        """Check transition, species and polarization without calling the atomic backend.
+
+        Call after editing a mutable laser to check the connections separately.
+        Construction and build_model() also perform these checks automatically.
+        """
         from xscript.physics.atoms.models import AtomicTransition
 
         if not isinstance(self.transition, AtomicTransition):
@@ -40,18 +45,24 @@ class LaserDrivenAtom(PhysicalExperiment[TwoLevelSystem]):
             raise ValueError("transition.q must select a pure polarization: -1, 0, or +1")
         laser_q = self.laser.q
         if laser_q is None or isinstance(laser_q, bool) or laser_q != q:
-            raise ValueError("laser.polarization must match transition.q for this single-channel model")
+            raise ValueError(
+                "laser.polarization must match transition.q for this single-channel model "
+                f"(laser.q={laser_q!r}, transition.q={q!r}); select matching pure polarization"
+            )
         nuclear_spin = getattr(self.atom, "I", None)
         for name in ("initial", "final"):
             level = getattr(self.transition, name)
             if level.I is not None and nuclear_spin is not None and level.I != nuclear_spin:
-                raise ValueError(f"transition.{name}.I must match the selected atom's nuclear spin")
+                raise ValueError(
+                    f"transition.{name}.I must match the selected atom's nuclear spin "
+                    f"(transition I={level.I!r}, atom I={nuclear_spin!r})"
+                )
 
     def build_model(self) -> TwoLevelSystem:
         from xscript.physics.units import convert_ev_to_hz
 
         # Devices can be mutable; revalidate immediately before using their values.
-        self._validate_connections()
+        self.validate_connections()
         transition_hz = convert_ev_to_hz(self.atom.energy_transition_ev(self.transition))
         matrix_element = self.atom.dipole_matrix_element(self.transition)
         field_v_m = self.attenuation.transmit_field(self.laser.electric_field_amplitude_v_m)
@@ -92,6 +103,9 @@ def run_laser_experiment(
     run_two_level_experiment; callers may select a different initial state.
     """
     from xscript.runtime.simulations import RunParameter, RunProvenance
+    from xscript.runtime.simulations.provenance import (
+        attach_physical_provenance, snapshot_physical_provenance,
+    )
     from .runs import run_two_level_experiment
 
     physical = experiment.build_model()
@@ -110,16 +124,17 @@ def run_laser_experiment(
         "transition": experiment.transition, "laser": experiment.laser,
         "attenuation": experiment.attenuation,
     }
-    if provenance is None:
-        provenance = RunProvenance(
-            model="LaserDrivenAtom -> TwoLevelSystem", parameters=parameters,
-            recipe="xscript.physics.experiments.laser_driven_atom:run_laser_experiment",
-            details={"inputs": inputs},
-            notes="Selected two-level transition; other levels and motion are omitted.",
-        )
-    return run_two_level_experiment(
+    automatic = RunProvenance(
+        model="LaserDrivenAtom -> TwoLevelSystem", parameters=parameters,
+        recipe="xscript.physics.experiments.laser_driven_atom:run_laser_experiment",
+        details={"inputs": inputs},
+        notes="Selected two-level transition; other levels and motion are omitted.",
+    )
+    captured = snapshot_physical_provenance(automatic)
+    result = run_two_level_experiment(
         physical, config, initial_state=initial_state, on_progress=on_progress,
-        should_cancel=should_cancel, provenance=provenance,
+        should_cancel=should_cancel, provenance=automatic if provenance is None else provenance,
         **run_options,
     )
+    return attach_physical_provenance(result, captured)
 

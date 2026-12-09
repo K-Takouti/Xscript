@@ -26,14 +26,16 @@ from xscript.runtime.simulations import VerletConfig, VerletInitialState
 from xscript.tools import plot_line
 ```
 
-Historical imports such as `xscript.atoms`, `xscript.simulations`, and `xscript.gui`
-still work through compatibility files. Those files contain no implementation;
-new code belongs in the four areas above. Atomic-property providers live under
-`physics.atoms.backends`, while numerical solver integrations live under
-`runtime.backends`. Tests mirror the implementation areas.
+Version 0.2.0 uses only the four areas above. Legacy import modules have been
+removed. See the [0.2.0 migration guide](docs/migration-0.2.md) for replacement
+paths and the impact on older scripts and pickles. Atomic-property providers live
+under `physics.atoms.backends`, and numerical solvers under `runtime.backends`.
+Tests mirror the implementation areas.
 See the [source guide](src/xscript/README.md) for where to add new functionality.
 For the config/model/initial-state workflow and a tested blueprint for new models,
 experiments and simulation families, see the [extension guide](docs/extending.md).
+For a shorter path that reuses existing physics and run recipes, follow
+[connecting physical models into an experiment](docs/experiments.md).
 
 ---
 
@@ -450,26 +452,27 @@ are needed for ordinary runs.
 
 ```python
 from math import pi
-from xscript.physics.models import HarmonicTrap, harmonic_trap_verlet
-from xscript.runtime.simulations import VerletConfig, VerletInitialState, verlet_run_sim
+from xscript.physics.experiments import run_harmonic_experiment
+from xscript.physics.models import HarmonicTrap
+from xscript.runtime.simulations import VerletConfig, VerletInitialState
 
 trap = HarmonicTrap(mass_kg=1.40999344065e-25, omega_rad_s=2 * pi * 1e3)
-model = trap.adapt(harmonic_trap_verlet)
 initial_state = VerletInitialState(
     positions=[0.5e-6, 1.0e-6, 1.5e-6],  # Three 1D particles, in meters.
     velocities=0.0,                     # Explicitly prepare them at rest.
 )
 config = VerletConfig(
-    num_steps=5000, num_points=initial_state.num_points, dt=1e-6, save_every=10,
+    num_steps=5000, dt=1e-6, save_every=10,
 )
-result = verlet_run_sim(config, model, initial_state=initial_state)
+result = run_harmonic_experiment(trap, config, initial_state=initial_state)
 ```
 
 For `VerletInitialState`, a 1D list means several 1D particles. Use nested rows
 for multiple coordinates: `positions=[[x, y, z]]` describes one 3D particle.
 Velocities must match that shape or be a scalar applied to every coordinate.
 Bundled physical models use meters and meters/second. Inputs must be finite,
-real and nonempty. The preparation's particle count must match the config.
+real and nonempty. Particle count comes from the preparation; the numerical
+config does not need to repeat it.
 Accelerations are calculated from the model; all particles start active at t=0.
 
 For a random preparation, explicitly choose both spreads:
@@ -485,21 +488,36 @@ and `dimensions=1` by default. It does not infer a temperature or equilibrium
 distribution. Supply your own arrays for other distributions or correlations.
 The same preparation works with either `velocity_verlet` or `midpoint`.
 
+For per-particle initializers, prepare once before running:
+
+```python
+initial_state = VerletInitialState.from_functions(
+    3, position_fn=lambda i: (i + 1) * 0.5e-6, velocity_fn=lambda i: 0.0,
+)
+```
+
 QuTiP uses the same run argument with its own preparation type:
 
 ```python
-from xscript.runtime.simulations import QutipInitialState
+from xscript.physics.experiments import run_two_level_experiment
+from xscript.physics.models import TwoLevelSystem
+from xscript.runtime.simulations import QutipConfig, QutipInitialState
 
-initial_state = QutipInitialState(state="ground")  # Name from model.states.
+system = TwoLevelSystem(rabi_rad_s=2*pi*1e6)
+config = QutipConfig(num_steps=1000, dt_s=5e-9)
+initial_state = QutipInitialState(state="ground")
 # Or: QutipInitialState(state=my_ket_or_density_matrix)
-result = qutip_run_sim(config, model, initial_state=initial_state)
+result = run_two_level_experiment(system, config, initial_state=initial_state)
 ```
 
-Here `config` and `model` are a `QutipConfig` and `QutipModel`, as in the
-[two-level example](examples/simulations/qutip/two_level_system.py). Quantum
+The recipe performs adaptation, as in the
+[two-level example](examples/simulations/qutip/two_level_system.py). With a native
+`QutipModel`, pass the same preparation to `qutip_run_sim(config, model, ...)`. Quantum
 preparation belongs to `config.start_time_s`. Native states are preserved without
 normalizing them or converting sparse data to dense arrays. Unknown names report
 the available states. Experiment recipes accept these initial-state objects too.
+Both recipes and direct quantum runs also accept `initial_state="ground"`; the
+quantum simulation family performs all state-name resolution.
 
 Preparation inputs are copied, and each run works on fresh copies. Reusing an
 initial-state object reuses the preparation; these objects are not checkpoints
@@ -518,13 +536,12 @@ model = VerletModel(
         external_force,
         when(is_too_fast, high_speed_damping),
     ],
-
-    actions=[
-        when(has_escaped, verlet_escape()),
-    ],
 )
 
-result = verlet_run_sim(config, model, initial_state=initial_state)
+result = verlet_run_sim(
+    config, model, initial_state=initial_state,
+    actions=[when(has_escaped, verlet_escape())],
+)
 ```
 
 The simulation loop, state updates, data recording, stopping logic, and particle lifecycle are handled by the framework, so the user can focus on the model instead of control flow.
@@ -555,7 +572,11 @@ Existing `VerletModel(position_fn=..., velocity_fn=..., ...)` scripts still work
 An explicit `VerletInitialState` overrides both model initializers. Combining it
 with run-time `position_fn` or `velocity_fn` is an error. Without an initial-state
 object, run-time callbacks override model callbacks as before; both initializers
-must be available. Native QuTiP `initial_state=Qobj` calls remain supported.
+and the legacy `config.num_points` must be available. These callbacks now convert
+to the same explicit preparation contract. When supplied with explicit preparation,
+`config.num_points` remains a compatibility constraint and must match its count.
+New code uses arrays, `.gaussian(...)`, or `.from_functions(...)` on the preparation
+class. Native QuTiP `initial_state=Qobj` calls remain supported.
 Run-time `quantities`, `actions`, and
 `stop_conditions` extend their model counterparts, with model entries first.
 Position, velocity and escape status are still recorded automatically.
@@ -892,8 +913,7 @@ GUI's Run settings; the pulse envelopes only describe physical quantities.
 physical pulses directly and records the model inputs. Hardware conversion is
 [deferred](TODO).
 
-The former `xscript.physics.pulses` and `xscript.physics.experiments.pulse_sequence`
-imports remain compatibility aliases. New code uses `physics.experiments.pulses`.
+Import pulse definitions and recipes from `xscript.physics.experiments.pulses`.
 
 ```bash
 python examples/simulations/qutip/ramsey.py
@@ -979,7 +999,8 @@ arguments from the earlier interface have moved to `qutip_run_sim`.
 - `xscript.physics.units`: Unit conversion functions.
 - `xscript.physics.constants`: Physical and mathematical constants.
 - `xscript.physics.atoms`: Atomic species, levels, transitions, and matrix elements.
-- `xscript.backends`: External-library integrations, grouped under `arc` and `qutip`.
+- `xscript.physics.atoms.backends`: Atomic-property providers, including ARC.
+- `xscript.runtime.backends`: Numerical solver integrations, including QuTiP.
 - `xscript.physics.devices`: Lasers, optical tweezers, and laboratory devices.
 - `xscript.physics`: Physical-model and adapter base classes; reusable models in `physics.models`.
 - `xscript.physics.experiments.pulses`: Pulse-based run recipes and physical drive envelopes.
@@ -990,17 +1011,15 @@ arguments from the earlier interface have moved to `qutip_run_sim`.
 - `xscript.application.gui`: Optional PyQt6 application, generated controls, and frontend bindings.
 - `xscript.tools`: Plotting, fitting, analysis, validation, and mathematical helpers.
 
-New code imports `VerletConfig`, `verlet_run_sim` and the other public names from
-`xscript.runtime.simulations`. The historical `xscript.simulations` package exports
-the same objects. Its earlier `.verlet`, `.qutip`, `.base_simulation`, `.recording`
-and `.records` module paths remain supported. New implementation-specific imports use
+Import `VerletConfig`, `verlet_run_sim` and other public simulation names from
+`xscript.runtime.simulations`. Implementation-specific imports use
 `xscript.runtime.simulations.implementations.verlet` or `.qutip`.
 
 ## Backend architecture
 
 `physics/atoms/backends/arc` implements atomic-property calculations. Its existing registry
 continues to select implementations for atomic species; it does not select
-simulation solvers. The old `backends.backend_arc` import remains an alias.
+simulation solvers. Import the ARC provider from `xscript.physics.atoms.backends.arc`.
 
 `runtime/backends/qutip/adapters.py` supplies the generic conversion interface and native
 input container; each physical model owns its conversion function.
@@ -1068,3 +1087,9 @@ Xscript is licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE).
 Academic, educational, and other permitted noncommercial use is free. Commercial use requires a separate license.
 
 For commercial licensing inquiries, contact the project maintainer through the repository.
+
+## Experiment workspace
+
+The desktop launcher opens the experiment timeline, results, step-focus and
+comparison workspace. See [desktop usage](docs/desktop-workspace.md) and
+[scientific workflows](docs/experiment-workflows.md).

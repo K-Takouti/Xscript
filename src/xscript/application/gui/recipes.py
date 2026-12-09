@@ -152,7 +152,7 @@ def run_harmonic_trap(job, snapshot: ExperimentSnapshot) -> RunView:
         physical,
         VerletConfig(
             num_steps=settings.num_steps, dt=settings.duration_s / settings.num_steps,
-            num_points=1, save_every=settings.save_every,
+            save_every=settings.save_every,
         ),
         initial_state=VerletInitialState(
             positions=[physical.center_m + settings.initial_displacement_m], velocities=0.0,

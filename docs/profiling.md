@@ -121,6 +121,11 @@ All samples are saved after each completed case. The full benchmark lives under
 `tools/benchmarks`; `examples/execution/profile_simulations.py` is a short timing
 introduction. Measurement artifacts and their interpretation live under `docs`.
 
+The current harness constructs `VerletInitialState` during setup; the timed run
+creates mutable runtime state from it. Earlier reports used model initializer
+callbacks evaluated inside the timed run. Keep that timing-boundary change in
+mind when comparing new results with the historical reports below.
+
 
 ## Stabilization measurements
 

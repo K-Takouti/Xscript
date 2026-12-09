@@ -51,18 +51,14 @@ def test_declared_connections_must_reference_existing_modules():
         catalog.validate({"model": binding.root.children[0]})
 
 
-def test_blueprints_and_pulse_imports_remain_lightweight_and_legacy_paths_work():
+def test_blueprints_and_canonical_pulse_imports_remain_lightweight():
     script = """
 import pickle
 import sys
 from xscript.physics import PhysicalModel
 from xscript.physics.experiments.pulses import SquarePulse, PulseSequence, run_pulse_experiment
-from xscript.physics.pulses import SquarePulse as OldPulse
-from xscript.physics.experiments.pulse_sequence import run_pulse_experiment as old_run
-assert OldPulse is SquarePulse
-assert old_run is run_pulse_experiment
-# A historical pickle resolves through the old module path.
-assert pickle.loads(b'cxscript.physics.pulses\\nSquarePulse\\n.') is SquarePulse
+pulse = SquarePulse(start_s=0, duration_s=1, amplitude_rad_s=1)
+assert pickle.loads(pickle.dumps(pulse)) == pulse
 assert not any(name in sys.modules for name in ('numpy', 'qutip', 'arc', 'PyQt6'))
 import xscript.application.gui.catalog
 from xscript.application.gui.recipes import default_models

@@ -21,12 +21,21 @@ from xscript.runtime.simulations.core import (
     SimulationQuantity,
     SimulationRunner,
     SimulationState,
+    _validate_quantities,
     when,
 )
 from xscript.runtime.simulations.provenance import RunProvenance, make_run_metadata
 
 
 PhysicalModelT = TypeVar("PhysicalModelT", bound=PhysicalModel)
+
+
+def _positive_integer(value, name):
+    if isinstance(value, (bool, np.bool_)) or not isinstance(value, Integral):
+        raise TypeError(f"{name} must be an integer")
+    if value <= 0:
+        raise ValueError(f"{name} must be positive")
+    return int(value)
 
 
 # ----------------------------------- Configuration
@@ -37,10 +46,12 @@ class VerletConfig(SimulationConfig):
     Use velocity_verlet for position/time-dependent accelerations. Use midpoint
     for deterministic velocity-dependent accelerations such as damping. Both
     methods are second order within their contracts; neither is an SDE solver.
+    Particle count belongs to VerletInitialState. num_points is an optional
+    compatibility constraint, required only by legacy initializer callbacks.
     """
 
-    num_points: int
     dt: float
+    num_points: Optional[int] = None
     method: Literal["velocity_verlet", "midpoint"] = "velocity_verlet"
 
     # Explicit initialization preserves keyword-only fields on Python 3.9.
@@ -49,7 +60,7 @@ class VerletConfig(SimulationConfig):
         num_steps: int,
         save_every: int = 10,
         *,
-        num_points: int,
+        num_points: Optional[int] = None,
         dt: float,
         method: Literal["velocity_verlet", "midpoint"] = "velocity_verlet",
     ) -> None:
@@ -63,11 +74,8 @@ class VerletConfig(SimulationConfig):
     def __post_init__(self) -> None:
         super().__post_init__()
 
-        if isinstance(self.num_points, (bool, np.bool_)) or not isinstance(self.num_points, Integral):
-            raise TypeError("num_points must be an integer")
-
-        if self.num_points <= 0:
-            raise ValueError("num_points must be positive")
+        if self.num_points is not None:
+            object.__setattr__(self, "num_points", _positive_integer(self.num_points, "num_points"))
 
         if not np.isfinite(self.dt) or self.dt <= 0:
             raise ValueError("dt must be finite and positive")
@@ -94,6 +102,15 @@ def _preparation_array(values: ArrayLike, name: str) -> np.ndarray:
     return array
 
 
+def _initial_vector(function: Callable[[int], object], index: int, name: str) -> np.ndarray:
+    value = np.asarray(function(index))
+    if value.ndim == 0:
+        value = value.reshape(1)
+    if value.ndim != 1 or value.size == 0:
+        raise ValueError(f"{name} must return a scalar or one-dimensional vector")
+    return value
+
+
 @dataclass(frozen=True, init=False, eq=False)
 class VerletInitialState:
     """Particle preparation, independent of the model and integration method.
@@ -106,7 +123,8 @@ class VerletInitialState:
 
     Inputs are copied into read-only 2D arrays. Each run takes fresh copies;
     this object describes preparation, not a mutable runtime state or restart.
-    Particle count must match ``VerletConfig.num_points``.
+    Particle count is derived from positions. If the optional legacy constraint
+    ``VerletConfig.num_points`` is supplied, it must agree.
     """
 
     positions: np.ndarray
@@ -138,6 +156,25 @@ class VerletInitialState:
         return self.positions.shape[1]
 
     @classmethod
+    def from_functions(
+        cls, num_points: int, *, position_fn: Callable[[int], object],
+        velocity_fn: Callable[[int], object],
+    ) -> VerletInitialState:
+        """Evaluate per-particle initializers once and retain reusable preparation.
+
+        Each function receives a particle index and returns a scalar or vector.
+        The resulting preparation is independent of callbacks and model state.
+        """
+        count = _positive_integer(num_points, "num_points")
+        for name, function in (("position_fn", position_fn), ("velocity_fn", velocity_fn)):
+            if not callable(function):
+                raise TypeError(f"{name} must be callable")
+        return cls(
+            positions=np.stack([_initial_vector(position_fn, i, "position_fn") for i in range(count)]),
+            velocities=np.stack([_initial_vector(velocity_fn, i, "velocity_fn") for i in range(count)]),
+        )
+
+    @classmethod
     def gaussian(
         cls,
         num_points: int,
@@ -159,10 +196,7 @@ class VerletInitialState:
         generate arrays yourself and pass them to the constructor.
         """
         for name, value in (("num_points", num_points), ("dimensions", dimensions)):
-            if isinstance(value, (bool, np.bool_)) or not isinstance(value, Integral):
-                raise TypeError(f"{name} must be an integer")
-            if value <= 0:
-                raise ValueError(f"{name} must be positive")
+            _positive_integer(value, name)
         for name, value in (("position_std", position_std), ("velocity_std", velocity_std),
                             ("position_mean", position_mean), ("velocity_mean", velocity_mean)):
             if (isinstance(value, (bool, np.bool_))
@@ -459,60 +493,25 @@ def _evaluate_accelerations(
     return total
 
 
-# ----------------------------------- State creation
-def _initial_vector(
-    function: VerletInitialFunction,
-    index: int,
-    name: str,
-) -> np.ndarray:
-    value = np.asarray(function(index), dtype=float)
-
-    if not np.all(np.isfinite(value)):
-        raise ValueError(f"{name} must return finite values")
-
-    if value.ndim == 0:
-        value = value.reshape(1)
-
-    if value.ndim != 1 or value.size == 0:
-        raise ValueError(
-            f"{name} must return a scalar or one-dimensional vector"
-        )
-
-    return value
-
-
-def _init_state(
+# ----------------------------------- Preparation compatibility and state creation
+def _resolve_initial_state(
     model: VerletModel,
     config: VerletConfig,
     *,
     initial_state: Optional[VerletInitialState] = None,
     position_fn: Optional[VerletInitialFunction] = None,
     velocity_fn: Optional[VerletInitialFunction] = None,
-) -> VerletState:
+) -> VerletInitialState:
+    """Translate legacy choices into the single explicit preparation contract."""
     if initial_state is not None:
         if not isinstance(initial_state, VerletInitialState):
             raise TypeError("initial_state must be a VerletInitialState")
         if position_fn is not None or velocity_fn is not None:
             raise ValueError("Use initial_state or position_fn/velocity_fn, not both")
-        if initial_state.num_points != config.num_points:
+        if config.num_points is not None and initial_state.num_points != config.num_points:
             raise ValueError("initial_state.num_points must match config.num_points")
         # Explicit preparation replaces both legacy model initializers.
-        positions = initial_state.positions.copy()
-        velocities = initial_state.velocities.copy()
-    else:
-        positions, velocities = _legacy_initial_arrays(model, config, position_fn, velocity_fn)
-
-    state = VerletState(
-        active=np.ones(config.num_points, dtype=bool),
-        positions=positions,
-        velocities=velocities,
-        accelerations=np.zeros_like(positions, dtype=float),
-    )
-    state.accelerations = _evaluate_accelerations(model.accelerations, state, 0.0)
-    return state
-
-
-def _legacy_initial_arrays(model, config, position_fn, velocity_fn):
+        return initial_state
     position_fn = model.position_fn if position_fn is None else position_fn
     velocity_fn = model.velocity_fn if velocity_fn is None else velocity_fn
     if position_fn is None or velocity_fn is None:
@@ -521,23 +520,27 @@ def _legacy_initial_arrays(model, config, position_fn, velocity_fn):
             "or both position_fn and velocity_fn on the model or at run time"
         )
 
-    positions = np.stack([
-        _initial_vector(position_fn, index, "position_fn")
-        for index in range(config.num_points)
-    ])
-
-    velocities = np.stack([
-        _initial_vector(velocity_fn, index, "velocity_fn")
-        for index in range(config.num_points)
-    ])
-
-    if positions.shape != velocities.shape:
+    if config.num_points is None:
         raise ValueError(
-            "position_fn and velocity_fn must return vectors "
-            "with matching dimensions"
+            "Legacy initializers require config.num_points; prefer "
+            "initial_state=VerletInitialState.from_functions(num_points, position_fn=..., velocity_fn=...)"
         )
+    return VerletInitialState.from_functions(
+        config.num_points, position_fn=position_fn, velocity_fn=velocity_fn,
+    )
 
-    return positions, velocities
+
+def _init_state(model: VerletModel, initial_state: VerletInitialState) -> VerletState:
+    """Create the mutable run state from validated preparation, on every path."""
+    positions = initial_state.positions.copy()
+    state = VerletState(
+        active=np.ones(initial_state.num_points, dtype=bool),
+        positions=positions,
+        velocities=initial_state.velocities.copy(),
+        accelerations=np.zeros_like(positions),
+    )
+    state.accelerations = _evaluate_accelerations(model.accelerations, state, 0.0)
+    return state
 
 
 # ----------------------------------- Stepper
@@ -721,6 +724,7 @@ def verlet_run_sim(
     """Run a direct or adapted model through the shared SimulationRunner.
 
     Supply ``initial_state=VerletInitialState(positions=..., velocities=...)``.
+    Its shape supplies the particle count; config.num_points can be omitted.
     It works with either integration method and overrides both model initializers.
     Combining it with run-time position_fn/velocity_fn is an error. Initial
     accelerations are computed from the model; all particles start active at t=0.
@@ -755,19 +759,26 @@ def verlet_run_sim(
         raise ValueError("record may contain only 'position', 'velocity', and 'escaped'")
     run_quantities = [automatic_quantities[name] for name in selected]
     run_quantities.extend((*model.quantities, *quantities))
-    names = [item.name for item in run_quantities]
-    if len(names) != len(set(names)):
-        raise ValueError("Quantity names must be unique")
-    state = _init_state(
+    _validate_quantities(run_quantities)
+    preparation = _resolve_initial_state(
         model, config, initial_state=initial_state,
         position_fn=position_fn, velocity_fn=velocity_fn,
     )
+    state = _init_state(model, preparation)
     stepper_type = (
         VerletStepperMidpoint if config.method == "midpoint" else VerletStepperVelocity
     )
     stepper = stepper_type(model.accelerations)
-    recording_policy = (
-        recording if recording is not None else RecordingPolicy(every=config.save_every)
+    runner = SimulationRunner(
+        config=config,
+        stepper=stepper,
+        actions=[_runner_action(action, model.accelerations) for action in (*model.actions, *actions)],
+        stop_conditions=[
+            _runner_stop_condition(condition)
+            for condition in (*model.stop_conditions, *stop_conditions)
+        ],
+        quantities=run_quantities,
+        recording=recording,
     )
     metadata = make_run_metadata(
         config,
@@ -780,24 +791,9 @@ def verlet_run_sim(
             "actions": [*model.actions, *actions],
             "stop_conditions": [*model.stop_conditions, *stop_conditions],
         },
-        recording=recording_policy,
+        recording=runner.recording_policy,
         storage={"mode": "disk" if recording_directory is not None else "ram",
                  "checkpoint_interval": checkpoint_interval},
-    )
-
-    runner = SimulationRunner(
-        config=config,
-        stepper=stepper,
-        actions=[
-            _runner_action(action, model.accelerations)
-            for action in (*model.actions, *actions)
-        ],
-        stop_conditions=[
-            _runner_stop_condition(condition)
-            for condition in (*model.stop_conditions, *stop_conditions)
-        ],
-        quantities=run_quantities,
-        recording=recording_policy,
     )
 
     outcome = runner.run(

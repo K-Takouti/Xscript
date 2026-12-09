@@ -19,6 +19,7 @@ from xscript.runtime.simulations.core import (
     SimulationQuantity,
     SimulationRunner,
     SimulationState,
+    _validate_quantities,
 )
 from xscript.runtime.simulations.provenance import RunProvenance, make_run_metadata
 
@@ -73,11 +74,9 @@ class QutipConfig(SimulationConfig):
 
 
 def _copy_initial_qobj(state: Qobj) -> Qobj:
-    from xscript.runtime.backends.qutip.solver import _require_qutip
+    from xscript.runtime.backends.qutip.solver import _validate_qutip_state
 
-    qt = _require_qutip()
-    if not isinstance(state, qt.Qobj) or not (state.isket or state.isoper):
-        raise TypeError("state must be a model state name or a QuTiP ket/density matrix")
+    _validate_qutip_state(state)
     return state.copy()
 
 
@@ -113,6 +112,15 @@ class QutipInitialState:
                 ) from error
             return _copy_initial_qobj(state)
         return self.state.copy()
+
+
+def _resolve_initial_state(initial_state, model: QutipModel) -> Qobj:
+    """Resolve every public input form into one fresh native run state."""
+    if isinstance(initial_state, str):
+        initial_state = QutipInitialState(initial_state)
+    if isinstance(initial_state, QutipInitialState):
+        return initial_state.resolve(model)
+    return _copy_initial_qobj(initial_state)
 
 
 @dataclass
@@ -217,7 +225,7 @@ def qutip_run_sim(
     config: QutipConfig,
     model: QutipModel,
     *,
-    initial_state: Union[QutipInitialState, Qobj],
+    initial_state: Union[QutipInitialState, Qobj, str],
     record: Union[str, Sequence[str]] = (),
     quantities: Sequence[SimulationQuantity] = (),
     stop_conditions: Sequence[QutipConditionFunction] = (),
@@ -234,7 +242,8 @@ def qutip_run_sim(
     """Evolve with QuTiP; record and stop through the existing SimulationRunner.
 
     Supply ``initial_state=QutipInitialState(state="ground")`` (a model state
-    name) or wrap a native ket/density matrix. Native Qobj inputs remain accepted.
+    name) or wrap a native ket/density matrix. A state name or native Qobj can also
+    be supplied directly. This family resolves and copies preparation for all callers.
     The initial state belongs to ``config.start_time_s``. Stop conditions are
     checked initially and after each observation step, not at QuTiP's internal
     integration steps. The initial and final checkpoints are always recorded.
@@ -259,6 +268,10 @@ def qutip_run_sim(
     retains the last complete checkpoint and partial recordings. ``provenance``
     describes physical parameters and their sources; configuration, preparation,
     actual solver settings and installed versions are captured automatically.
+    The effective constant evolution generator is captured even for native solver
+    overrides. A time-dependent generator is marked as not serialized; its value
+    at one instant would not suffice to reproduce the dynamics. Metadata lists
+    opaque callbacks and other limitations separately under ``reproducibility``.
     Sparse initial states are captured as CSR components. Set capture_initial_state
     to False to omit state data. recording_directory selects memory-mapped histories
     in a new directory; the default uses RAM. ``recording`` replaces save_every
@@ -272,15 +285,11 @@ def qutip_run_sim(
         raise TypeError("config must be a QutipConfig")
     if not isinstance(model, QutipModel):
         raise TypeError("model must be a QutipModel; adapt physical models before running")
-    if isinstance(initial_state, QutipInitialState):
-        initial_state = initial_state.resolve(model)
-
     observable_names = (record,) if isinstance(record, str) else record
     run_quantities = [_observable_quantity(model, name) for name in observable_names]
     run_quantities.extend(quantities)
-    quantity_names = [quantity.name for quantity in run_quantities]
-    if len(quantity_names) != len(set(quantity_names)):
-        raise ValueError("record and quantities must use distinct quantity names")
+    _validate_quantities(run_quantities)
+    initial_state = _resolve_initial_state(initial_state, model)
 
     backend_solver = QutipSolver(
         model,
@@ -290,9 +299,13 @@ def qutip_run_sim(
         native_solver=solver,
     )
     stepper = QutipStepper(backend_solver)
-    state = QutipRunState(initial_state.copy(), config.start_time_s)
-    recording_policy = (
-        recording if recording is not None else RecordingPolicy(every=config.save_every)
+    state = QutipRunState(initial_state, config.start_time_s)
+    runner = SimulationRunner(
+        config=config,
+        stepper=stepper,
+        quantities=run_quantities,
+        stop_conditions=[_runner_stop_condition(item) for item in stop_conditions],
+        recording=recording,
     )
     metadata = make_run_metadata(
         config,
@@ -302,22 +315,16 @@ def qutip_run_sim(
             "solver_class": type(backend_solver.native_solver),
             "solver_options": dict(backend_solver.native_solver.options),
             "native_override": solver is not None,
+            "effective_physics": backend_solver.physics_metadata(),
             "hamiltonian_unit": "rad/s",
             "time_unit": "s",
         },
         preparation=_initial_preparation(initial_state, capture_initial_state),
         provenance=provenance,
         callbacks={"quantities": run_quantities, "stop_conditions": stop_conditions},
-        recording=recording_policy,
+        recording=runner.recording_policy,
         storage={"mode": "disk" if recording_directory is not None else "ram",
                  "checkpoint_interval": checkpoint_interval},
-    )
-    runner = SimulationRunner(
-        config=config,
-        stepper=stepper,
-        quantities=run_quantities,
-        stop_conditions=[_runner_stop_condition(item) for item in stop_conditions],
-        recording=recording_policy,
     )
     outcome = runner.run(
         state,

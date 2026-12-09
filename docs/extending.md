@@ -1,5 +1,10 @@
 # Extending Xscript
 
+To connect existing physical components, start with the
+[experiment walkthrough](experiments.md). The bundled two-level, harmonic and
+pulse recipes accept either their physical model or a `PhysicalExperiment` that
+builds that model. New compositions can reuse those recipes directly.
+
 Use the same workflow for each simulation family:
 
 ```python
@@ -49,11 +54,47 @@ runtime state. Changing one run's state must not change its preparation or anoth
 run. Keep random sampling in explicit preparation factories with an explicit seed;
 constructing an adapter must not randomly prepare a system.
 
-Existing `VerletConfig.num_points` must agree with the prepared particle count;
-the runner rejects mismatches. Verlet's `dt` is an integration step in seconds.
+Verlet particle count belongs to `VerletInitialState`, so ordinary configs omit
+`num_points`. The optional legacy `VerletConfig.num_points` constraint must agree
+when supplied. Per-particle preparation functions can be evaluated once with
+`VerletInitialState.from_functions(num_points, position_fn=..., velocity_fn=...)`.
+Legacy callbacks passed through a model or run still require config.num_points;
+the family converts them to the same preparation object before making runtime state.
+Verlet's `dt` is an integration step in seconds.
 QuTiP's `dt_s` is the spacing between observation checkpoints; its native solver
 chooses internal integration steps. A common workflow does not make these two
 quantities numerically interchangeable.
+
+### Initialization has one owner per task
+
+| Task | Owner |
+| --- | --- |
+| Connect physical components and derive equations | `PhysicalExperiment.build_model()` / physical model |
+| Translate equations to forces or native operators | Model adapter |
+| Choose numerical steps, methods and tolerances | Family config; pulse recipes apply their documented resolution policy |
+| Sample or store physical initial data, including particle count | Family initial-state object and its factories |
+| Resolve input forms and create fresh mutable runtime state | Concrete simulation family |
+| Select a native solver and start its integration session | Numerical backend, invoked by the family stepper |
+| Resolve recording defaults, validate quantities, schedule checkpoints and stop | Shared `SimulationRunner` |
+| Allocate histories and commit frames | Shared recorder |
+| Snapshot run inputs / encode portable archives | Provenance / archive modules, respectively |
+| Schedule processes, deliver progress and request cancellation | Execution worker |
+
+Experiment recipes build/adapt physics and forward preparation unchanged. They
+do not resolve quantum state names or initialize particle arrays. The quantum
+family accepts names, `QutipInitialState`, and native states through one resolver;
+the backend owns the native state type and solver-compatibility rules.
+
+Preparing physical data and starting a native integration session are distinct.
+The quantum stepper starts its session on the first integration step, so zero-step
+or initially stopped/cancelled runs retain their initial checkpoint without
+starting integration. Copying inputs into a reusable preparation object protects
+that object from caller mutation; copying preparation into a run protects other
+runs. Both ownership boundaries are intentional.
+
+Family authors pass `recording` unchanged to `SimulationRunner` and use
+`runner.recording_policy` for metadata. This is the single place that translates
+`config.save_every` into a default policy. Do not copy that fallback into a family.
 
 ## Adding physics to an existing simulation
 
@@ -81,7 +122,14 @@ implement `build_model()`. Check that components agree about polarization, frame
 species and units where relevant. Recheck mutable device inputs when building.
 Use ordinary explicit composition until a real use case needs a graph.
 
-A run recipe is a separate function. It accepts a config and `initial_state`,
+A run recipe is a separate function. If the experiment produces `TwoLevelSystem`
+or `HarmonicTrap`, pass it directly to the corresponding existing recipe; there
+is no need to write another run wrapper. The pulse recipe also accepts an
+experiment producing a `TwoLevelSystem` with a `PulseSequence` drive. These recipes
+build once per run, validate the resulting model type, and include the composition
+inputs alongside the effective physical model in default provenance.
+
+For a different physical model, supply an appropriate recipe. It accepts a config and `initial_state`,
 builds/adapts the physical model, then delegates to a family run function. It
 returns a scientific result. It may supply useful defaults, but must expose and
 document them. Record effective values after any numerical policy is applied.
@@ -93,8 +141,8 @@ Passing both forms is an error. The recipe caps the integration step using
 `steps_per_pulse`, preserves a tighter caller-supplied `max_step`, and leaves the
 original config unchanged. The explicit config controls the observation window.
 
-Recipes use supplied provenance unchanged; otherwise they supply their default
-physical description. Provenance is a record of inputs, not a parameter resolver
+Recipes keep supplied provenance as annotation and always capture their automatic
+physical description separately in `physical_provenance`. Provenance is a record of inputs, not a parameter resolver
 or a prerequisite for solving the equations. Configuration, preparation and
 effective backend settings are captured separately. A caller-supplied native
 QuTiP solver is an advanced override: its physics and options remain authoritative.
@@ -172,8 +220,10 @@ future numerical problem already fits:
 
 - Recorded quantities must be numerical and keep a fixed shape within a run.
   Adaptive meshes or variable particle counts need a representation/storage decision.
-- Coupled solvers and multistage experiments need explicit synchronization and
-  state-transfer semantics. There is no general coupling engine or stage scheduler.
+- Sequential fixed-space Markovian quantum stages now have explicit state-transfer
+  and resource contracts in the [experiment workflow](experiment-workflows.md).
+  General coupled solvers, overlapping stages, motion and hidden noise memory
+  still require additional synchronization and representation semantics.
 - Shared editable equipment requires reference identities and invalidation rules;
   the current editor deliberately accepts independent trees, not component graphs.
 - Units and conventions are explicit but not automatically converted at every

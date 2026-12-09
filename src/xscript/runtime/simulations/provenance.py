@@ -59,6 +59,41 @@ def _snapshot(value: object) -> object:
     return {"type": "python_reference", "name": f"{module}.{name}", "serialized": False}
 
 
+def snapshot_physical_provenance(provenance: RunProvenance) -> dict:
+    """Capture authoritative recipe inputs before execution, independently of annotations."""
+    return _snapshot(provenance)
+
+
+def _limitations(value: object, path: str):
+    if isinstance(value, Mapping):
+        if value.get("serialized") is False:
+            yield f"{path}: {value.get('reason', 'Python reference is not serialized')}"
+        for key, item in value.items():
+            yield from _limitations(item, f"{path}.{key}")
+    elif isinstance(value, (list, tuple)):
+        for index, item in enumerate(value):
+            yield from _limitations(item, f"{path}[{index}]")
+
+
+def _update_reproducibility(metadata: dict) -> None:
+    reasons = list(_limitations({key: value for key, value in metadata.items()
+                                if key != "reproducibility"}, "metadata"))
+    if metadata.get("preparation", {}).get("captured") is False:
+        reasons.append("Initial physical state capture was disabled")
+    metadata["reproducibility"] = {
+        "status": "incomplete" if reasons else "requires_recipe",
+        "limitations": reasons,
+        "note": "An archive records evidence; loading it does not reconstruct or execute a recipe.",
+    }
+
+
+def attach_physical_provenance(result, captured: dict):
+    """Append a pre-run recipe snapshot without replacing any inner recipe evidence."""
+    result.metadata.setdefault("physical_provenance", []).append(captured)
+    _update_reproducibility(result.metadata)
+    return result
+
+
 def make_run_metadata(
     config: object,
     *,
@@ -76,9 +111,10 @@ def make_run_metadata(
             versions[package] = version(package)
         except PackageNotFoundError:
             pass
-    return {
+    metadata = {
         "created_at_utc": datetime.now(timezone.utc).isoformat(),
         "provenance": _snapshot(provenance),
+        "physical_provenance": [],
         "configuration": _snapshot(config),
         "backend": _snapshot(backend),
         "preparation": _snapshot(preparation),
@@ -87,6 +123,11 @@ def make_run_metadata(
         "storage": _snapshot(storage or {}),
         "versions": versions,
     }
+    _update_reproducibility(metadata)
+    return metadata
 
 
-__all__ = ["RunParameter", "RunProvenance", "make_run_metadata"]
+__all__ = [
+    "RunParameter", "RunProvenance", "make_run_metadata",
+    "snapshot_physical_provenance", "attach_physical_provenance",
+]

@@ -7,8 +7,9 @@ Histories stay in memory; this example does not write files.
 
 import numpy as np
 
-from xscript.physics.models import TwoLevelSystem, two_level_qutip
-from xscript.runtime.simulations import QutipConfig, QutipInitialState, qutip_run_sim
+from xscript.physics.experiments import run_two_level_experiment
+from xscript.physics.models import TwoLevelSystem
+from xscript.runtime.simulations import QutipConfig, QutipInitialState
 from xscript.tools import plot_line, plot_show
 
 
@@ -19,7 +20,6 @@ system = TwoLevelSystem(
     decay_rate_s=0.2e6,       # Population decay rate, in 1/s.
     dephasing_rate_s=0.1e6,   # Additional coherence decay rate, in 1/s.
 )
-model = system.adapt(two_level_qutip)
 
 # 2. Prepare the atom in its ground state.
 initial_state = QutipInitialState(state="ground")
@@ -30,9 +30,9 @@ initial_state = QutipInitialState(state="ground")
 config = QutipConfig(num_steps=1000, dt_s=5e-9, save_every=5)
 
 # 4. Run the simulation and record the two populations.
-result = qutip_run_sim(
+result = run_two_level_experiment(
+    system,
     config,
-    model,
     initial_state=initial_state,
     record=["population_g", "population_e"],
 )

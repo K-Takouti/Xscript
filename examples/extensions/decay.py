@@ -111,7 +111,11 @@ def decay_run_sim(
     if not isfinite(model.rate_s) or model.rate_s < 0:
         raise ValueError("rate_s must be finite and nonnegative")
     state = DecayState(amount=initial_state.amount)
-    policy = recording if recording is not None else RecordingPolicy(every=config.save_every)
+    runner = SimulationRunner(
+        config, DecayStepper(model, config.dt_s), stop_conditions=stop_conditions,
+        quantities=[quantity("amount", lambda state, context: state.amount)],
+        recording=recording,
+    )
     metadata = make_run_metadata(
         config,
         backend={"name": "exact_exponential", "time_unit": "s"},
@@ -120,14 +124,9 @@ def decay_run_sim(
             model="DecayModel", details={"model_inputs": model},
             recipe="examples/extensions/decay.py:decay_run_sim",
         ),
-        callbacks={"stop_conditions": stop_conditions}, recording=policy,
+        callbacks={"stop_conditions": stop_conditions}, recording=runner.recording_policy,
         storage={"mode": "disk" if recording_directory is not None else "ram",
                  "checkpoint_interval": checkpoint_interval},
-    )
-    runner = SimulationRunner(
-        config, DecayStepper(model, config.dt_s), stop_conditions=stop_conditions,
-        quantities=[quantity("amount", lambda state, context: state.amount)],
-        recording=policy,
     )
     outcome = runner.run(
         state, on_progress=on_progress, should_cancel=should_cancel,

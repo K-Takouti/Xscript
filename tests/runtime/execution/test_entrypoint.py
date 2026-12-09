@@ -32,12 +32,11 @@ def test_launcher_returns_application_exit_status(monkeypatch):
     launch.assert_called_once_with()
 
 
-@pytest.mark.parametrize("package", ["xscript.gui", "xscript.application.gui"])
-def test_both_module_launchers_return_application_exit_status(monkeypatch, package):
+def test_canonical_module_launcher_returns_application_exit_status(monkeypatch):
     launch = Mock(return_value=17)
     monkeypatch.setattr(xscript.application.gui, "main", launch)
     with pytest.raises(SystemExit) as caught:
-        runpy.run_module(package, run_name="__main__")
+        runpy.run_module("xscript.application.gui", run_name="__main__")
     assert caught.value.code == 17
     launch.assert_called_once_with()
 

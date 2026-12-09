@@ -10,17 +10,22 @@ from typing import TYPE_CHECKING, Optional, Union
 if TYPE_CHECKING:
     from qutip import Qobj
 
+    from xscript.physics import PhysicalExperiment
     from xscript.physics.models import TwoLevelSystem
     from xscript.runtime.simulations import QutipConfig, QutipInitialState, QutipResult
 
 
 def run_pulse_experiment(
-    system: TwoLevelSystem, config: Optional[QutipConfig] = None, *,
+    system: Union[TwoLevelSystem, PhysicalExperiment[TwoLevelSystem]],
+    config: Optional[QutipConfig] = None, *,
     initial_state: Union[QutipInitialState, Qobj, str] = "ground",
     num_steps: Optional[int] = None, save_every: Optional[int] = None, steps_per_pulse: int = 20,
     provenance=None, on_progress=None, should_cancel=None, **run_options,
 ) -> QutipResult:
     """Run the drive, bounding integration steps independently of observation times.
+
+    Accepts a TwoLevelSystem or an experiment that builds one with a PulseSequence
+    drive. The experiment is built once; its inputs are retained in default provenance.
 
     ``steps_per_pulse`` limits the solver's maximum step to the shortest pulse
     duration divided by this value. This numerical policy belongs to the run,
@@ -32,14 +37,20 @@ def run_pulse_experiment(
     A copy of the config caps max_step while preserving a user's tighter bound.
     An explicitly supplied native solver remains authoritative, as in qutip_run_sim.
     """
+    from xscript.physics.models import TwoLevelSystem
     from xscript.runtime.simulations import QutipConfig, RunProvenance
-    from ..runs import run_two_level_experiment
+    from xscript.runtime.simulations.provenance import (
+        attach_physical_provenance, snapshot_physical_provenance,
+    )
+    from ..runs import _model_details, _resolve_model, run_two_level_experiment
 
     from .envelopes import PulseSequence
 
     if (isinstance(steps_per_pulse, bool) or not isinstance(steps_per_pulse, Integral)
             or steps_per_pulse < 1):
         raise ValueError("steps_per_pulse must be a positive integer for a pulse experiment")
+    source = system
+    system = _resolve_model(source, TwoLevelSystem)
     drive = system.rabi_rad_s
     if not isinstance(drive, PulseSequence):
         raise TypeError("A pulse experiment requires a physical PulseSequence drive")
@@ -65,15 +76,17 @@ def run_pulse_experiment(
     effective = replace(config, solver_options={
         **config.solver_options, "max_step": min(bound, requested) if requested else bound,
     })
-    if provenance is None:
-        provenance = RunProvenance(
-            model="TwoLevelSystem with physical pulses",
-            recipe="xscript.physics.experiments.pulses.sequence:run_pulse_experiment",
-            details={"model_inputs": system},
-            notes="Physical single-channel pulse sequence; motion and other levels are omitted.",
-        )
-    return run_two_level_experiment(
+    automatic = RunProvenance(
+        model="TwoLevelSystem with physical pulses",
+        recipe="xscript.physics.experiments.pulses.sequence:run_pulse_experiment",
+        details=_model_details(source, system, steps_per_pulse=steps_per_pulse),
+        notes="Physical single-channel pulse sequence; motion and other levels are omitted.",
+    )
+    captured = snapshot_physical_provenance(automatic)
+    result = run_two_level_experiment(
         system, effective, initial_state=initial_state,
-        on_progress=on_progress, should_cancel=should_cancel, provenance=provenance,
+        on_progress=on_progress, should_cancel=should_cancel,
+        provenance=automatic if provenance is None else provenance,
         **run_options,
     )
+    return attach_physical_provenance(result, captured)

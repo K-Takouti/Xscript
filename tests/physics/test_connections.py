@@ -30,6 +30,16 @@ def test_mutated_device_is_revalidated_at_build_time():
     assert experiment.atom._backend is None
 
 
+def test_connections_can_be_checked_without_building_or_loading_atomic_backend():
+    experiment = default_laser_experiment()
+    experiment.validate_connections()
+    assert experiment.atom._backend is None
+    experiment.laser.polarization = -1
+    with pytest.raises(ValueError, match=r"laser.q=-1, transition.q=1"):
+        experiment.validate_connections()
+    assert experiment.atom._backend is None
+
+
 def test_transition_requires_polarization_and_matching_species():
     experiment = default_laser_experiment()
     with pytest.raises(ValueError, match="transition.q"):

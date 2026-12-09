@@ -67,3 +67,24 @@ jobs:
       - name: Validate distribution metadata
         if: matrix.os == 'ubuntu-latest' && matrix.python == '3.11'
         run: python -m twine check dist/*
+      - name: Test examples shipped in the source distribution
+        if: matrix.os == 'ubuntu-latest' && matrix.python == '3.11'
+        run: |
+          python - <<'PY'
+          import subprocess
+          import sys
+          import tarfile
+          import tempfile
+          from pathlib import Path
+
+          with tempfile.TemporaryDirectory() as directory:
+              with tarfile.open(next(Path("dist").glob("*.tar.gz"))) as archive:
+                  archive.extractall(directory, filter="data")
+              source = next(Path(directory).iterdir())
+              subprocess.run([
+                  sys.executable, "-m", "pytest", "-q",
+                  "tests/physics/test_composition.py",
+                  "tests/runtime/simulations/test_extensions.py",
+                  "tests/runtime/execution/test_entrypoint.py",
+              ], cwd=source, check=True)
+          PY

@@ -299,12 +299,13 @@ def run(definitions: Optional[Sequence[ModelDefinition]] = None) -> int:
     """Launch supplied definitions; the default catalog is only application wiring."""
     if QApplication.instance() is not None:
         raise RuntimeError("Instantiate SimulationWindow when using an existing QApplication.")
-    if definitions is None:
-        from .recipes import default_models
-        definitions = default_models()
     app = QApplication(sys.argv)
     app.setApplicationName("Xscript")
-    window = SimulationWindow(definitions)
+    if definitions is None:
+        from .workspace import ExperimentWindow
+        window = ExperimentWindow()
+    else:
+        window = SimulationWindow(definitions)
     window.show()
     try:
         return app.exec()

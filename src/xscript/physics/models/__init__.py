@@ -9,6 +9,9 @@ if TYPE_CHECKING:
     from .two_level import TwoLevelSystem, build_two_level_model, two_level_qutip
 
 _MODULES = {
+    "MatrixHamiltonian": "matrix",
+    "build_matrix_model": "matrix",
+    "matrix_qutip": "matrix",
     "HarmonicTrap": "harmonic_trap",
     "build_harmonic_trap_model": "harmonic_trap",
     "harmonic_trap_verlet": "harmonic_trap",
@@ -31,6 +34,7 @@ def __dir__():
     return sorted(set(globals()) | set(__all__))
 
 __all__ = [
+    "MatrixHamiltonian", "build_matrix_model", "matrix_qutip",
     "HarmonicTrap",
     "build_harmonic_trap_model",
     "harmonic_trap_verlet",

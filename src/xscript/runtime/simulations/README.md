@@ -19,14 +19,26 @@ Preparation belongs to the simulation family, not to the integration method.
   a scalar velocity applies to every coordinate. A flat position list means
   multiple 1D particles; nested rows mean multiple coordinates per particle.
   `.gaussian(num_points, position_std=..., velocity_std=..., seed=...)` creates
-  independent samples once. The configuration must match `initial_state.num_points`.
+  independent samples once. `.from_functions(num_points, position_fn=..., velocity_fn=...)`
+  evaluates per-particle initializers once. The prepared arrays own particle count;
+  ordinary `VerletConfig` calls omit `num_points`.
 - `QutipInitialState(state=...)` accepts a model state name or native QuTiP
-  ket/density matrix. Native `Qobj` run arguments remain supported.
+  ket/density matrix. State names and native `Qobj` run arguments are also accepted
+  directly; the quantum family resolves every form through the same preparation path.
 
 Constructors copy inputs, and runs use fresh copies. Classical model initializers
 remain compatible, but combining an initial-state object with run-time initializer
 callbacks is rejected. Named quantum preparation does not import QuTiP until used.
-Initial arrays/states are captured by the existing metadata/archive path.
+Initial arrays/states are captured by the existing metadata/archive path. Legacy
+callback inputs require `config.num_points` and convert into `VerletInitialState`
+before runtime initialization. If an explicit preparation is combined with this
+optional count constraint, counts must match. No default count is inserted into
+the caller's config.
+
+The [initialization ownership table](../../../../docs/extending.md#initialization-has-one-owner-per-task)
+defines the boundary between preparation, simulation setup, backend startup and
+shared run control. `SimulationRunner.recording_policy` supplies the effective
+policy for metadata and execution; families do not reimplement recording defaults.
 
 See the root README and `examples/simulations` for scripts. Run preparation tests
 with `python -m pytest -q tests/runtime/simulations/test_initial_state.py`.
@@ -56,12 +68,12 @@ NPY files using bounded memory and returns read-only memory maps. Keep the
 caller-owned directory while using the arrays; slice/decimate before plotting.
 Metadata arrays are also mapped. The portable NPZ schema remains unchanged.
 
-## Compatibility notes
+## Imports and archive format
 
-The former `xscript.simulations` package forwards exports to
-`xscript.runtime.simulations`. Historical `.recording` and `.records` modules
-alias the package API, as do the equivalent canonical paths registered in
-`__init__.py`. Internal code imports directly from the implementation modules;
+Version 0.2.0 removes the former `xscript.simulations` package and the alias modules
+`recording`, `records`, `base_simulation`, `qutip`, and `verlet`. Public imports
+come from `xscript.runtime.simulations`; concrete solvers live in `implementations`.
+Internal code imports directly from the implementation modules;
 `_HistoryRecorder` lives in `recorder.py` and is a private helper.
 
 The existing schema version 1 for NPZ archives and `checkpoints.json` is unchanged. Checkpoint manifests must be read by filename; after buffer growth or dtype changes, the manifest may refer to a new versioned `.npy` filename. A reader must not assume the names `steps.npy` or `quantity_0.npy` are permanent.
@@ -71,3 +83,16 @@ Replacing a disk buffer never opens NumPy's private `._mmap` property. Older fil
 `save_run` now rejects histories with inconsistent frame counts, invalid dimensions, unsupported dtypes, and invalid completion fields. `load_run` also validates the histories. Neither function reconstructs models or solver state.
 
 The archive is atomically published to its destination filename; this does not guarantee resistance to sudden power loss (which would additionally require appropriate file and directory fsync handling).
+
+## Experiment-level continuation
+
+Observation archives retain their existing meaning. Physical quantum states use
+`QuantumCheckpoint` from `xscript.runtime.backends.qutip`; portable experiment
+bundles use `save_experiment_run` / `load_experiment_run` from
+`xscript.physics.experiments`. See the [workflow guide](../../../../docs/experiment-workflows.md)
+for stage dependencies, explicit representation changes, and saved reruns.
+
+Recipe results now retain automatic `physical_provenance` independently of caller
+annotations. Native solver metadata captures constant effective generators and
+explicitly identifies time-dependent or opaque inputs that cannot be replayed
+from raw metadata alone.

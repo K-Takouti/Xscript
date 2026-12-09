@@ -205,7 +205,7 @@ def test_qutip_named_native_and_wrapped_inputs_agree(density):
     assert initial.state.dims == snapshot.dims
     config = QutipConfig(10, dt_s=0.1)
     outputs = [qutip_run_sim(config, model, initial_state=state, record="population_e")
-               for state in (initial, initial, snapshot, QutipInitialState("ground"))]
+               for state in (initial, initial, snapshot, QutipInitialState("ground"), "ground")]
     for result in outputs[1:]:
         np.testing.assert_allclose(result.quantity_history["population_e"],
                                    outputs[0].quantity_history["population_e"], atol=1e-6)
@@ -228,12 +228,12 @@ def test_qutip_errors_and_recipe_forwarding():
     with pytest.raises(ValueError, match="nonempty"):
         QutipInitialState("")
     for value in (None, [1.0, 0.0], qt.basis(2, 0).dag()):
-        with pytest.raises(TypeError, match="ket/density matrix"):
+        with pytest.raises(TypeError, match="ket or density matrix"):
             QutipInitialState(value)
     from xscript.runtime.simulations import QutipModel
 
     invalid_model = QutipModel(hamiltonian=qt.sigmaz(), states={"ground": "not a Qobj"})
-    with pytest.raises(TypeError, match="ket/density matrix"):
+    with pytest.raises(TypeError, match="ket or density matrix"):
         QutipInitialState("ground").resolve(invalid_model)
     with pytest.raises(ValueError, match="Available states:.*ground"):
         qutip_run_sim(
@@ -247,3 +247,94 @@ def test_qutip_errors_and_recipe_forwarding():
         initial_state=QutipInitialState("ground"),
     )
     assert result.quantity_history["population_e"][-1] == pytest.approx(1.0, abs=2e-6)
+
+
+def test_particle_count_belongs_to_preparation_and_config_can_be_reused():
+    config = VerletConfig(3, dt=0.1)
+    for positions in ([1], [1, 2, 3]):
+        initial = VerletInitialState(positions, 2.0)
+        result = verlet_run_sim(config, VerletModel(), initial_state=initial)
+        np.testing.assert_allclose(result.final_positions[:, 0], np.array(positions) + 0.6)
+        assert result.final_state.active.shape == (len(positions),)
+        assert result.metadata["preparation"]["positions"].shape == (len(positions), 1)
+        assert result.metadata["configuration"]["num_points"] is None
+    assert config.num_points is None
+
+
+def test_callback_factory_prepares_once_and_legacy_inputs_follow_same_path():
+    calls = []
+
+    def position(index):
+        calls.append(index)
+        return [index + 1, index + 2]
+
+    initial = VerletInitialState.from_functions(
+        2, position_fn=position, velocity_fn=lambda i: [1, 2],
+    )
+    for _ in range(2):
+        result = verlet_run_sim(VerletConfig(2, dt=0.1), VerletModel(), initial_state=initial)
+        np.testing.assert_allclose(result.final_positions, [[1.2, 2.4], [2.2, 3.4]])
+    assert calls == [0, 1]
+    legacy = verlet_run_sim(
+        VerletConfig(2, num_points=2, dt=0.1),
+        VerletModel(position_fn=position, velocity_fn=lambda i: [99, 99]),
+        velocity_fn=lambda i: [1, 2],
+    )
+    np.testing.assert_array_equal(result.hist_position, legacy.hist_position)
+    assert calls == [0, 1, 0, 1]
+    assert not initial.positions.flags.writeable
+
+
+@pytest.mark.parametrize("value,error", [(float("nan"), ValueError), (1j, TypeError)])
+def test_legacy_and_explicit_callbacks_use_the_same_preparation_validation(value, error):
+    def position(i):
+        return value
+
+    def velocity(i):
+        return 0
+    with pytest.raises(error):
+        VerletInitialState.from_functions(1, position_fn=position, velocity_fn=velocity)
+    with pytest.raises(error):
+        verlet_run_sim(VerletConfig(1, num_points=1, dt=0.1),
+                       VerletModel(position_fn=position, velocity_fn=velocity))
+
+
+def test_legacy_callbacks_require_an_explicit_count_before_recording(tmp_path):
+    with pytest.raises(ValueError, match="Legacy initializers require config.num_points"):
+        verlet_run_sim(
+            VerletConfig(1, dt=0.1), VerletModel(position_fn=lambda i: 1, velocity_fn=lambda i: 0),
+            recording_directory=tmp_path / "unused",
+        )
+    assert not (tmp_path / "unused").exists()
+
+
+@pytest.mark.parametrize("initial_kind", ["name", "wrapped", "native"])
+def test_quantum_zero_step_preparation_is_owned_by_run_without_starting_native_solver(
+    initial_kind, monkeypatch,
+):
+    qt = pytest.importorskip("qutip")
+    from xscript.runtime.simulations import QutipConfig, QutipModel, qutip_run_sim
+
+    original = qt.basis(2, 0)
+    model = QutipModel(qt.sigmaz(), states={"ground": original})
+    initial = {"name": "ground", "wrapped": QutipInitialState(original), "native": original}[initial_kind]
+    solver = qt.SESolver(model.hamiltonian)
+    monkeypatch.setattr(solver, "start", lambda *a, **k: pytest.fail("zero steps must not integrate"))
+    result = qutip_run_sim(QutipConfig(0, dt_s=0.1), model, initial_state=initial, solver=solver)
+    assert result.final_state.physical_state is not original
+    if initial_kind == "wrapped":
+        assert result.final_state.physical_state is not initial.state
+    result.final_state.physical_state.dims = [[1, 2], [1, 1]]
+    assert original.dims == [[2], [1]]
+    assert result.metadata["preparation"]["dims"] == [[2], [1]]
+
+
+def test_native_solver_start_uses_the_same_state_contract_as_preparation():
+    qt = pytest.importorskip("qutip")
+    from xscript.runtime.backends.qutip import QutipModel, QutipSolver
+
+    solver = QutipSolver(QutipModel(qt.sigmaz()), qt.basis(2, 0))
+    with pytest.raises(TypeError, match="ket or density matrix"):
+        solver.start([1, 0], 0)
+    with pytest.raises(ValueError, match="Density-matrix evolution requires MESolver"):
+        solver.start(qt.basis(2, 0).proj(), 0)

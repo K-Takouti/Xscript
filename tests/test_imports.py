@@ -1,4 +1,4 @@
-"""Fresh-interpreter checks of dependency boundaries and historical imports."""
+"""Fresh-interpreter checks of dependency boundaries and canonical exports."""
 
 import subprocess
 import sys
@@ -26,13 +26,11 @@ assert not any(n.startswith('xscript.runtime.backends.qutip') or
     """
 import pickle
 from xscript.runtime.simulations import VerletConfig, QutipConfig
-from xscript.runtime.simulations.verlet import VerletConfig as OldVerlet
-from xscript.runtime.simulations.qutip import QutipConfig as OldQutip
-from xscript.runtime.simulations.base_simulation import SimulationConfig
-from xscript.runtime.simulations.recording import RecordingPolicy
-assert OldVerlet is VerletConfig and OldQutip is QutipConfig
-assert pickle.loads(b'cxscript.runtime.simulations.verlet\\nVerletConfig\\n.') is VerletConfig
-assert pickle.loads(b'cxscript.runtime.simulations.qutip\\nQutipConfig\\n.') is QutipConfig
+from xscript.runtime.simulations.implementations.verlet import VerletConfig as ConcreteVerlet
+from xscript.runtime.simulations.implementations.qutip import QutipConfig as ConcreteQutip
+assert ConcreteVerlet is VerletConfig and ConcreteQutip is QutipConfig
+config = VerletConfig(3, dt=0.1)
+assert pickle.loads(pickle.dumps(config)) == config
 """,
 ])
 def test_import_boundaries(script):

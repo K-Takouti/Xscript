@@ -127,18 +127,19 @@ def run_case(job, case):
     disk = directory / 'history' if recording == 'disk' else None
     policy = RecordingPolicy() if recording == 'none' else None
     if family == 'classical':
-        from xscript.runtime.simulations import VerletConfig, VerletModel, verlet_run_sim
+        from xscript.runtime.simulations import (
+            VerletConfig, VerletInitialState, VerletModel, verlet_run_sim,
+        )
 
         rng = np.random.default_rng(7)
         positions = rng.normal(0, 1e-6, (case['particles'], 3))
+        initial = VerletInitialState(positions, 0.0)
         model = VerletModel(
-            position_fn=lambda i: positions[i], velocity_fn=lambda i: np.zeros(3),
             accelerations=[lambda state, t: -(2*np.pi*1e3)**2 * state.positions],
         )
-        config = VerletConfig(num_steps=case['steps'], num_points=case['particles'],
-                              dt=1e-6, save_every=10)
+        config = VerletConfig(num_steps=case['steps'], dt=1e-6, save_every=10)
         run = lambda: verlet_run_sim(
-            config, model, record=() if recording == 'none' else 'position',
+            config, model, initial_state=initial, record=() if recording == 'none' else 'position',
             recording=policy, recording_directory=disk,
             checkpoint_interval=case['checkpoint_interval'],
             on_progress=job.report_progress, should_cancel=job.cancel_requested,

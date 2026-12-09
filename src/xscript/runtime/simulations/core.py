@@ -323,6 +323,21 @@ class SimulationResult(Generic[StateT]):
     metadata: dict = field(default_factory=dict)
 
 
+def _validate_quantities(quantities: Sequence[SimulationQuantity]) -> None:
+    """Shared quantity contract, also used before family-specific initialization."""
+    if any(not isinstance(item, SimulationQuantity) for item in quantities):
+        raise TypeError("quantities must contain SimulationQuantity objects")
+    if any(not callable(item.function) for item in quantities):
+        raise TypeError("quantity functions must be callable")
+    names = [item.name for item in quantities]
+
+    if any(not isinstance(name, str) or not name for name in names):
+        raise ValueError("Quantity names must be non-empty strings")
+
+    if len(names) != len(set(names)):
+        raise ValueError("Quantity names must be unique")
+
+
 @dataclass
 class SimulationRunner:
     """Generic iterative simulation loop."""
@@ -334,18 +349,14 @@ class SimulationRunner:
     quantities: Sequence[SimulationQuantity] = ()
     recording: Optional[RecordingPolicy] = None
 
-    def _validate_quantities(self) -> None:
-        if any(not isinstance(item, SimulationQuantity) for item in self.quantities):
-            raise TypeError("quantities must contain SimulationQuantity objects")
-        if any(not callable(item.function) for item in self.quantities):
-            raise TypeError("quantity functions must be callable")
-        names = [item.name for item in self.quantities]
-
-        if any(not isinstance(name, str) or not name for name in names):
-            raise ValueError("Quantity names must be non-empty strings")
-
-        if len(names) != len(set(names)):
-            raise ValueError("Quantity names must be unique")
+    @property
+    def recording_policy(self) -> RecordingPolicy:
+        """Effective recording selection, shared by execution and run metadata."""
+        if self.recording is None:
+            return RecordingPolicy(every=self.config.save_every)
+        if not isinstance(self.recording, RecordingPolicy):
+            raise TypeError("recording must be a RecordingPolicy")
+        return self.recording
 
     def _apply_actions(
         self,
@@ -453,14 +464,9 @@ class SimulationRunner:
         if not np.isfinite(progress_interval_s) or progress_interval_s < 0:
             raise ValueError("progress_interval_s must be finite and nonnegative")
 
-        self._validate_quantities()
+        _validate_quantities(self.quantities)
 
-        policy = self.recording
-        if policy is None:
-            policy = RecordingPolicy(every=self.config.save_every)
-        if not isinstance(policy, RecordingPolicy):
-            raise TypeError("recording must be a RecordingPolicy")
-        schedule = _RecordingSchedule(policy, self.config, self.quantities)
+        schedule = _RecordingSchedule(self.recording_policy, self.config, self.quantities)
         recorder = _HistoryRecorder(
             schedule.capacity, recording_directory, max_capacity=schedule.max_capacity,
             checkpoint_interval=checkpoint_interval,

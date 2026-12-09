@@ -26,6 +26,13 @@ def _require_qutip():
     return qutip
 
 
+def _validate_qutip_state(state: Qobj) -> None:
+    """The native initial-state type contract, shared with simulation preparation."""
+    qt = _require_qutip()
+    if not isinstance(state, qt.Qobj) or not (state.isket or state.isoper):
+        raise TypeError("initial_state must be a QuTiP ket or density matrix")
+
+
 class QutipSolver:
     """A session around a native QuTiP solver, exposing start and step.
 
@@ -50,8 +57,7 @@ class QutipSolver:
         native_solver: Optional[Union[SESolver, MESolver]] = None,
     ) -> None:
         qt = _require_qutip()
-        if not isinstance(initial_state, qt.Qobj) or not (initial_state.isket or initial_state.isoper):
-            raise TypeError("initial_state must be a QuTiP ket or density matrix")
+        _validate_qutip_state(initial_state)
         if native_solver is not None:
             if not isinstance(native_solver, (qt.SESolver, qt.MESolver)):
                 raise TypeError("native_solver must be a QuTiP SESolver or MESolver")
@@ -83,6 +89,7 @@ class QutipSolver:
         self._validate_initial_state(initial_state)
 
     def _validate_initial_state(self, initial_state: Qobj) -> None:
+        _validate_qutip_state(initial_state)
         qt = _require_qutip()
         # MESolver inherits from SESolver, but supports density-matrix evolution.
         if initial_state.isoper and not isinstance(self.native_solver, qt.MESolver):
@@ -99,6 +106,41 @@ class QutipSolver:
     def step(self, time_s: float) -> Qobj:
         """Integrate to an observation time and return an independent native state."""
         return self.native_solver.step(time_s, copy=True)
+
+    def physics_metadata(self) -> dict:
+        """Capture the effective generator, including native overrides and dissipation.
+
+        A master-equation generator includes collapse terms even when the native
+        solver does not retain their separate decomposition. Time-dependent RHS
+        objects cannot generally be serialized; never substitute their value at
+        one time for the full evolution law.
+        """
+        rhs = self.native_solver.rhs
+        description = {
+            "kind": "liouvillian" if rhs.issuper else "schrodinger_generator",
+            "unit": "1/s",
+            "dims": rhs.dims,
+            "constant": bool(rhs.isconstant),
+        }
+        if not rhs.isconstant:
+            return {
+                **description,
+                "serialized": False,
+                "reason": "Time-dependent generator requires its original model or recipe; "
+                          "coefficient functions, captured values and feedback are not serialized",
+            }
+        operator = rhs(0.0)
+        as_scipy = getattr(operator.data, "as_scipy", None)
+        if as_scipy is not None:
+            csr = as_scipy().tocsr()
+            data = {
+                "format": "csr", "shape": list(csr.shape),
+                "data": csr.data.copy(), "indices": csr.indices.copy(),
+                "indptr": csr.indptr.copy(),
+            }
+        else:
+            data = {"format": "dense", "data": operator.full()}
+        return {**description, "serialized": True, "generator": data}
 
 
 __all__ = ["QutipSolver", "QutipSolverName"]

@@ -52,13 +52,11 @@ Tests follow the same areas under `tests/physics`, `tests/runtime`,
 `tests/application` and `tests/tools`. Teaching examples remain grouped by their
 purpose under `examples`: simulations, background execution, devices and tools.
 
-## Compatibility files
+## Public imports
 
-The old root-level `atoms`, `devices`, `backends`, `simulations`, `execution` and
-`gui` directories, plus `constants.py` and `convert.py`, contain forwarding code
-only. They preserve established imports and old pickle references. Change the
-canonical implementation, never a compatibility file. Leaf module aliases refer
-to the same objects, so backend registries and class identities are not duplicated.
-Package facades delegate exports without eagerly importing optional GUI/solver
-runtimes. Both `python -m xscript.gui` and the preferred
-`python -m xscript.application.gui` launch the same application.
+Version 0.2.0 removes the old root-level import facades and module aliases.
+Use `physics`, `runtime`, `application`, and `tools` directly. Package `__init__.py`
+files expose their public APIs; lazy exports keep optional libraries unloaded
+until needed. They are part of the current API, not compatibility shims.
+Launch the application with `python -m xscript.application.gui` or `xscript-gui`.
+See the [migration guide](../../docs/migration-0.2.md) for replacement imports.

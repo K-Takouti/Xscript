@@ -26,7 +26,7 @@ xscript/
 ```
 
 The four implementation areas are physics, runtime, application and tools.
-Historical root-level packages contain compatibility facades only. See the
+Version 0.2.0 removes the historical root-level compatibility packages. See the
 [source guide](../src/xscript/README.md) for placement rules and the supported
 import paths. Tests mirror these four areas.
 
@@ -50,22 +50,16 @@ import concrete simulation implementations. `runtime/execution/worker.py` remain
 because it runs arbitrary callables in background processes, including functions
 that are not simulations.
 
-New imports use `xscript.runtime.simulations`. The historical
-`xscript.simulations` package forwards exports to it; its leaf modules are aliases
-of the canonical implementations. Old pickle references resolve to the same classes.
-Earlier imports from `xscript.simulations.base_simulation`, `.recording`, `.records`,
-`.qutip`, and `.verlet` retain their original class identities. Shared aliases are
-also available under the canonical package. Compatibility files load concrete
-implementations only when their historical module paths are used. New code
-uses the package API for public recording names, `recorder` for the private history
-helper, and `implementations.qutip` or `implementations.verlet` for concrete solvers.
-The recording aliases point to the package API; internal modules import the
-underlying implementations directly to avoid circular imports.
+Public simulation imports use `xscript.runtime.simulations`. Implementation-specific
+imports use `implementations.qutip` or `implementations.verlet`. Internal modules
+import shared functionality from `core`, `recorder`, `provenance`, and `archive`.
+There are no compatibility modules or registered module aliases. See the
+[0.2.0 migration guide](migration-0.2.md) for removed paths.
 
 `physics.models` and the concrete simulation exports load on demand. Importing
 `OpticalAttenuation` does not load either simulator; importing shared simulation
 machinery does not load concrete implementations. Fresh-interpreter tests enforce
-these boundaries and historical pickle/import resolution.
+these boundaries, canonical pickle round trips, and rejection of removed imports.
 
 ## Composition contracts
 
@@ -98,7 +92,13 @@ trap frequencies use these capabilities. Profiles without a capability raise
 methods remain available; the workbench uses the common Cartesian interface.
 
 `physics.experiments.run_two_level_experiment` and `run_harmonic_experiment`
-are frontend-independent recipes returning scientific results. The laser and
+are frontend-independent recipes returning scientific results. They accept a
+physical model or a `PhysicalExperiment` that builds the required model. The
+pulse recipe accepts this same composition contract. Each recipe builds a supplied
+experiment once per run, rejects incompatible model types before adaptation, and
+snapshots composition inputs with the effective model in default provenance.
+See the [experiment walkthrough](experiments.md) for a minimal authoring example.
+The laser and
 pulse recipes reuse the quantum path. The GUI delegates to these recipes and
 adapts their results to `RunView`. A classical model builder supplies forces;
 preparation and run behavior are supplied at run time. The older `VerletModel`
@@ -280,9 +280,19 @@ accelerations from the model at t=0. Quantum preparation belongs to start_time_s
 The run owns mutable copies; metadata captures the actual initial arrays/state
 using the existing archive schema. These preparation objects are not restart files.
 
+Particle count comes from the prepared classical arrays; ordinary numerical
+configs do not repeat it. The optional `VerletConfig.num_points` field remains a
+legacy compatibility constraint. Callback-based initializers are converted to
+`VerletInitialState` through its `from_functions` factory, then use the same
+runtime state construction as explicit preparation. Quantum state names are
+resolved by the simulation family for both recipes and direct runs.
+See the [initialization ownership table](extending.md#initialization-has-one-owner-per-task)
+for the single owner of each setup responsibility.
+
 The existing direct Verlet workflow is preserved. Initializers can be set on
 `VerletModel` as before or passed to `verlet_run_sim`, where supplied initializers
-take precedence. Both must be available when no initial-state object is supplied.
+take precedence. Both callbacks and config.num_points must be available when no
+initial-state object is supplied.
 An explicit `VerletInitialState` replaces both model initializers and cannot be
 combined with run-time callbacks. The runner does not silently choose an initial
 position or velocity. Run-time quantities, actions and stopping conditions
@@ -530,11 +540,10 @@ The bound is applied to a config copy and preserves a caller's tighter limit.
 Ramsey remains an example of this recipe. The continuous laser-driven atom stays
 outside this pulse-specific package.
 
-Earlier `physics.pulses` and `physics.experiments.pulse_sequence` imports are module
-aliases, retaining class identity and old pickle lookup paths without forwarding
-implementation files at the physics root. The experiment package loads the laser
-composition lazily, so importing base contracts or pulse envelopes does not load
-NumPy, Qt or optional backends. New examples and provenance use the canonical paths.
+Pulse definitions and recipes live in `physics.experiments.pulses`. The experiment
+package loads the laser composition lazily, so importing base contracts or pulse
+envelopes does not load NumPy, Qt or optional backends. Examples and provenance
+use the canonical paths.
 
 There is no general experiment graph, stage scheduler or coupled-model engine.
 Future compositions can first use explicit Python construction steps; introduce

@@ -39,7 +39,6 @@ initial_state = VerletInitialState(positions=[0.2], velocities=0.0)
 
 # 3. Use midpoint integration because the damping depends on velocity.
 config = VerletConfig(
-    num_points=initial_state.num_points,
     num_steps=30_000, dt=0.01, save_every=10, method="midpoint",
 )
 

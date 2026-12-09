@@ -114,3 +114,45 @@ def test_bad_run_hooks_fail_before_creating_recordings(callback, tmp_path):
     with pytest.raises(TypeError, match=callback):
         runner().run(Counter(), recording_directory=directory, **{callback: 3})
     assert not directory.exists()
+
+
+@pytest.mark.parametrize("family", ["verlet", "qutip"])
+@pytest.mark.parametrize("policy", [None, RecordingPolicy(steps=(1, 3))])
+def test_families_record_and_report_the_shared_effective_policy(family, policy):
+    from xscript.runtime.simulations import (
+        QutipConfig, QutipModel, VerletConfig, VerletInitialState, VerletModel,
+        qutip_run_sim, verlet_run_sim,
+    )
+
+    if family == "verlet":
+        run = verlet_run_sim
+        config, model = VerletConfig(5, dt=0.1, save_every=2), VerletModel()
+        initial = VerletInitialState([1], 0)
+    else:
+        qt = pytest.importorskip("qutip")
+        run = qutip_run_sim
+        config, model = QutipConfig(5, dt_s=0.1, save_every=2), QutipModel(qt.sigmaz())
+        initial = qt.basis(2, 0)
+    result = run(config, model, initial_state=initial, recording=policy)
+    expected = [0, 2, 4, 5] if policy is None else [0, 1, 3, 5]
+    np.testing.assert_array_equal(result.step_history, expected)
+    metadata = result.metadata["recording"]
+    assert metadata["every"] == (2 if policy is None else None)
+    assert metadata["steps"] == ([] if policy is None else [1, 3])
+
+
+@pytest.mark.parametrize("family", ["verlet", "qutip"])
+def test_quantity_validation_happens_before_family_preparation(family, tmp_path):
+    from xscript.runtime.simulations import (
+        QutipConfig, QutipModel, VerletConfig, VerletModel, qutip_run_sim, verlet_run_sim,
+    )
+
+    run, config, model = (
+        (verlet_run_sim, VerletConfig(1, dt=0.1), VerletModel()) if family == "verlet" else
+        (qutip_run_sim, QutipConfig(1, dt_s=0.1), QutipModel(None))
+    )
+    # Invalid preparation and no quantum runtime are needed to report this common error.
+    with pytest.raises(TypeError, match="SimulationQuantity"):
+        run(config, model, initial_state=None, quantities=[object()],
+            recording_directory=tmp_path / "unused")
+    assert not (tmp_path / "unused").exists()

@@ -12,15 +12,15 @@ import numpy as np
 
 from xscript.physics.atoms import RB85
 from xscript.runtime.execution import JobContext, ProcessWorker
-from xscript.physics.models import HarmonicTrap, harmonic_trap_verlet
-from xscript.runtime.simulations import VerletConfig, VerletInitialState, VerletResult, verlet_run_sim
+from xscript.physics.experiments import run_harmonic_experiment
+from xscript.physics.models import HarmonicTrap
+from xscript.runtime.simulations import VerletConfig, VerletInitialState, VerletResult
 
 
 def run_trap(context: JobContext, *, num_steps: int, seed: int) -> VerletResult:
     """This function runs in the child process; the worker supplies context."""
     # 1. Define the trap inside the child process.
     trap = HarmonicTrap(mass_kg=RB85.mass_kg, omega_rad_s=2 * np.pi * 1e3)
-    model = trap.adapt(harmonic_trap_verlet)
 
     # 2. Prepare eight 1D particles: Gaussian positions (std. dev. 0.5 µm), at rest.
     # The seed makes the random preparation repeatable.
@@ -28,15 +28,16 @@ def run_trap(context: JobContext, *, num_steps: int, seed: int) -> VerletResult:
         num_points=8, position_std=0.5e-6, velocity_std=0.0, seed=seed,
     )
     config = VerletConfig(
-        num_steps=num_steps, num_points=initial_state.num_points, dt=1e-6, save_every=100,
+        num_steps=num_steps, dt=1e-6, save_every=100,
     )
 
     # 3. Run the simulation. The optional callback sends progress to the parent.
-    return verlet_run_sim(
+    return run_harmonic_experiment(
+        trap,
         config=config,
-        model=model,
         initial_state=initial_state,
         on_progress=context.report_progress,
+        should_cancel=context.cancel_requested,
     )
 
 
